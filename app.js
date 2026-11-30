@@ -205,20 +205,32 @@ function dayMark(date) {
   return t.kcal <= state.settings.goals.kcal ? 'ok' : 'over';
 }
 
+/** متوسط سعرات الأيام المسجّلة فقط من بين التواريخ المعطاة */
+function avgKcal(dates) {
+  const days = dates.map(dayTotals).filter((x) => x.count);
+  return days.length ? days.reduce((s, x) => s + x.kcal, 0) / days.length : 0;
+}
+
 /**
  * يستمر الالتزام في يوم ما إذا:
  *  - سُجّل فيه طعام
- *  - تحقق هدف البروتين بالكامل
- *  - ومتوسط سعرات هذا اليوم واليومين السابقين (المسجّلة) لا يتجاوز الهدف
+ *  - وتحقق هدف البروتين بالكامل
+ *  - ولم يتجاوز الهدفَ كلٌّ من:
+ *      متوسط هذا اليوم والأيام الثلاثة التي قبله
+ *      ومتوسط هذا اليوم والأيام الثلاثة التي بعده
+ *    (إذا لم تكتمل الأيام الثلاثة التالية بعد، لا ينكسر الالتزام)
  */
 function dayKeepsStreak(date) {
   const t = dayTotals(date);
   if (!t.count) return false;
   const g = state.settings.goals;
   if (t.protein < g.protein) return false;
-  const window = [0, 1, 2].map((i) => dayTotals(addDays(date, -i))).filter((x) => x.count);
-  const avg = window.reduce((s, x) => s + x.kcal, 0) / window.length;
-  return avg <= g.kcal;
+
+  const before = avgKcal([0, -1, -2, -3].map((i) => addDays(date, i)));
+  if (before <= g.kcal) return true;
+  if (addDays(date, 3) >= todayStr()) return true; // الأيام التالية لم تكتمل بعد
+  const after = avgKcal([0, 1, 2, 3].map((i) => addDays(date, i)));
+  return after <= g.kcal;
 }
 
 /** أيام الالتزام المتتالية — اليوم الحالي لا يكسر السلسلة ما دام لم ينتهِ */
@@ -257,11 +269,36 @@ function addEntryToDay(date, meal, servings = 1) {
     id: uid(),
     mealId: meal.id,
     name: meal.name,
-    items: clone(meal.items || []),
+    items: (meal.items || []).map((i) => ({ ...clone(i), base: { amount: i.amount, macros: { ...i.macros } } })),
     macros: { ...meal.macros },
     servings,
   });
   save();
+}
+
+/** ماكروز مكون داخل وجبة مسجّلة بكمية جديدة (نسبةً إلى كميته الأصلية) */
+function scaledItemMacros(item, amount) {
+  const base = item.base || { amount: item.amount, macros: item.macros };
+  return roundMacros(scaleMacros(base.macros, base.amount ? amount / base.amount : 0));
+}
+
+/** يغيّر كمية مكون واحد في وجبة مسجّلة ويعيد حساب مجموعها */
+function setEntryItemAmount(entry, idx, amount) {
+  entry.items.forEach((i) => {
+    if (!i.base) i.base = { amount: i.amount, macros: { ...i.macros } };
+  });
+  // دمج الحصص القديمة في كميات المكونات
+  if (entry.servings !== 1) {
+    entry.items.forEach((i) => {
+      i.amount = round(i.amount * entry.servings);
+      i.macros = scaledItemMacros(i, i.amount);
+    });
+    entry.servings = 1;
+  }
+  const item = entry.items[idx];
+  item.amount = amount;
+  item.macros = scaledItemMacros(item, amount);
+  entry.macros = roundMacros(entry.items.reduce((t, i) => addMacros(t, i.macros), emptyMacros()));
 }
 
 /* ---------- الأيقونات ---------- */
@@ -295,11 +332,11 @@ function topBar(title, { back = '#/' } = {}) {
     </header>`;
 }
 
-function progressBar(value, goal, { big = false, label = '' } = {}) {
+function progressBar(value, goal, { big = false, label = '', tone = '' } = {}) {
   const pct = goal > 0 ? Math.min(100, (value / goal) * 100) : 0;
   const over = goal > 0 && value > goal;
   return `
-    <div class="bar ${big ? 'bar-big' : ''} ${over ? 'is-over' : ''}"
+    <div class="bar ${big ? 'bar-big' : ''} ${over ? 'is-over' : ''} ${tone ? `tone-${tone}` : ''}"
          role="progressbar" aria-label="${esc(label)}"
          aria-valuemin="0" aria-valuemax="${goal}" aria-valuenow="${round(value, 'kcal')}">
       <span class="bar-fill" style="inline-size:${pct}%"></span>
@@ -310,7 +347,7 @@ function macroRow(m, { servings = 1 } = {}) {
   return `
     <dl class="macro-row">
       ${MACROS.map(({ k, l }) => `
-        <div><dt>${l}</dt><dd>${fmt((m[k] || 0) * servings, k)}</dd></div>`).join('')}
+        <div class="tone-${k}"><dt>${l}</dt><dd>${fmt((m[k] || 0) * servings, k)}</dd></div>`).join('')}
     </dl>`;
 }
 
@@ -413,7 +450,7 @@ function viewHome() {
           <span class="tile-icon">${ICONS.today}</span>
           <h2>اليوم</h2>
           <p class="tile-figure"><strong>${fmt(t.kcal, 'kcal')}</strong> / ${g.kcal} <small>سعرة</small></p>
-          ${progressBar(t.kcal, g.kcal, { label: 'سعرات اليوم' })}
+          ${progressBar(t.kcal, g.kcal, { label: 'سعرات اليوم', tone: 'kcal' })}
         </a>
         <a class="card tile" href="#/calendar">
           <span class="tile-icon">${ICONS.calendar}</span>
@@ -439,15 +476,25 @@ function viewToday(date) {
     <article class="card entry" data-id="${e.id}">
       <div class="entry-head">
         <h3>${esc(e.name)}</h3>
-        <label class="servings">
-          <span>الحصص</span>
-          <input type="text" inputmode="decimal" value="${e.servings}" data-servings aria-label="عدد الحصص">
-        </label>
+        ${e.items?.length ? '' : `
+          <label class="servings">
+            <span>الحصص</span>
+            <input type="text" inputmode="decimal" value="${e.servings}" data-servings aria-label="عدد الحصص">
+          </label>`}
         <button class="icon-btn icon-btn-sm danger" data-remove aria-label="حذف ${esc(e.name)}">${ICONS.trash}</button>
       </div>
       ${e.items?.length ? `
-        <ul class="chips">
-          ${e.items.map((i) => `<li class="chip">${esc(i.name)} <span>${fmt(i.amount * e.servings)} ${esc(i.unit)}</span></li>`).join('')}
+        <ul class="entry-items">
+          ${e.items.map((i, idx) => `
+            <li class="entry-item">
+              <span class="entry-item-name">${esc(i.name)}</span>
+              <label class="entry-item-amount">
+                <span class="sr-only">كمية ${esc(i.name)}</span>
+                <input type="text" inputmode="decimal" value="${fmt(i.amount * e.servings)}" data-item="${idx}">
+                <span class="unit">${esc(i.unit)}</span>
+              </label>
+              <span class="inline-macros">${macroInline(scaleMacros(i.macros, e.servings))}</span>
+            </li>`).join('')}
         </ul>` : ''}
       ${macroRow(e.macros, { servings: e.servings })}
     </article>`).join('');
@@ -465,8 +512,8 @@ function viewToday(date) {
       ${isToday ? `<p class="subtle center">${esc(dateLabel(date))}</p>` : `<p class="center"><a href="#/today">العودة إلى اليوم</a></p>`}
 
       <section class="card summary" aria-label="ملخص السعرات">
-        <p class="summary-figure"><strong>${fmt(t.kcal, 'kcal')}</strong> / ${g.kcal} <small>سعرة</small></p>
-        ${progressBar(t.kcal, g.kcal, { big: true, label: 'السعرات' })}
+        <p class="summary-figure tone-kcal"><strong>${fmt(t.kcal, 'kcal')}</strong> / ${g.kcal} <small>سعرة</small></p>
+        ${progressBar(t.kcal, g.kcal, { big: true, label: 'السعرات', tone: 'kcal' })}
         <p class="summary-note ${remaining < 0 ? 'is-over-text' : ''}">
           ${remaining >= 0 ? `متبقٍ ${fmt(remaining, 'kcal')} سعرة` : `تجاوزت الهدف بـ ${fmt(-remaining, 'kcal')} سعرة`}
         </p>
@@ -474,9 +521,9 @@ function viewToday(date) {
 
       <section class="macro-bars" aria-label="الماكروز">
         ${MACROS.filter(({ k }) => k !== 'kcal').map(({ k, l }) => `
-          <div class="macro-bar">
-            <div class="macro-bar-head"><span>${l}</span><span class="num">${fmt(t[k], k)} / ${g[k]}</span></div>
-            ${progressBar(t[k], g[k], { label: l })}
+          <div class="macro-bar tone-${k}">
+            <div class="macro-bar-head"><span>${l}</span><span class="num ${t[k] > g[k] ? 'is-over-text' : ''}">${fmt(t[k], k)} / ${g[k]}</span></div>
+            ${progressBar(t[k], g[k], { label: l, tone: k })}
           </div>`).join('')}
       </section>
 
@@ -504,7 +551,14 @@ function viewToday(date) {
       // تعديل الحصص / الحذف
       $$('.entry', root).forEach((card) => {
         const entry = entries.find((e) => e.id === card.dataset.id);
-        $('[data-servings]', card).addEventListener('change', (ev) => {
+        $$('[data-item]', card).forEach((inp) => inp.addEventListener('change', () => {
+          const n = readNum(inp);
+          if (n == null || isNaN(n)) { toast('أدخل كمية صحيحة'); render(); return; }
+          setEntryItemAmount(entry, Number(inp.dataset.item), n);
+          save();
+          render();
+        }));
+        $('[data-servings]', card)?.addEventListener('change', (ev) => {
           const n = readNum(ev.target);
           if (!n || isNaN(n)) { ev.target.value = entry.servings; toast('أدخل عدد حصص أكبر من صفر'); return; }
           entry.servings = n;
@@ -960,7 +1014,7 @@ function viewCalendar() {
 
       <section class="card streak-card">
         <p class="streak-figure">${ICONS.flame} <strong>${daysWord(streak.length)}</strong> التزام متتالية</p>
-        <p class="form-note">يستمر الالتزام ما دمت تحقق هدف البروتين كاملاً، ولا يتجاوز متوسط سعرات آخر 3 أيام هدفك (${state.settings.goals.kcal} سعرة).</p>
+        <p class="form-note">يستمر الالتزام ما دمت تحقق هدف البروتين كاملاً. اليوم الذي يتجاوز هدف السعرات (${state.settings.goals.kcal}) لا يكسر السلسلة إلا إذا تجاوز الهدفَ متوسطُه مع الأيام الثلاثة التي قبله ومتوسطُه مع الأيام الثلاثة التي بعده معاً.</p>
       </section>
 
       <section class="card calendar">

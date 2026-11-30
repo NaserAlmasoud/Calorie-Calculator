@@ -158,7 +158,51 @@ body {
   border-radius: inherit;
   transition: inline-size .3s;
 }
-.bar.is-over .bar-fill { background: var(--danger); }
+.bar.is-over .bar-fill {
+  background-image: repeating-linear-gradient(135deg, transparent 0 6px, rgb(255 255 255 / .35) 6px 10px);
+}
+.bar.is-over { outline: 2px solid var(--danger); outline-offset: 1px; }
+
+/* ألوان المقاييس: بروتين أحمر، كارب أخضر، دهون أصفر، سعرات أزرق */
+:root {
+  --c-protein: #d23a44;
+  --c-carb: #1f8a4c;
+  --c-fat: #e0a800;
+  --c-kcal: #2f6fd6;
+  --c-protein-ink: #b02a37;
+  --c-carb-ink: #1b6b45;
+  --c-fat-ink: #8c6400;
+  --c-kcal-ink: #2557a8;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --c-protein: #f2787f;
+  --c-carb: #6fd39a;
+  --c-fat: #f2cd5c;
+  --c-kcal: #7fb0ff;
+  --c-protein-ink: #f58c96;
+  --c-carb-ink: #7ed9a6;
+  --c-fat-ink: #f2cd5c;
+  --c-kcal-ink: #9cc2ff;
+}}
+:root[data-theme="dark"] {
+  --c-protein: #f2787f;
+  --c-carb: #6fd39a;
+  --c-fat: #f2cd5c;
+  --c-kcal: #7fb0ff;
+  --c-protein-ink: #f58c96;
+  --c-carb-ink: #7ed9a6;
+  --c-fat-ink: #f2cd5c;
+  --c-kcal-ink: #9cc2ff;
+}
+.tone-protein { --tone: var(--c-protein); --tone-ink: var(--c-protein-ink); }
+.tone-carb    { --tone: var(--c-carb);    --tone-ink: var(--c-carb-ink); }
+.tone-fat     { --tone: var(--c-fat);     --tone-ink: var(--c-fat-ink); }
+.tone-kcal    { --tone: var(--c-kcal);    --tone-ink: var(--c-kcal-ink); }
+.bar[class*="tone-"] .bar-fill { background-color: var(--tone); }
+.macro-bar[class*="tone-"] { border-block-start: 4px solid var(--tone); }
+.macro-bar[class*="tone-"] .macro-bar-head span:first-child,
+.macro-row [class*="tone-"] dt,
+.summary-figure.tone-kcal strong { color: var(--tone-ink); }
 
 /* ---------- صفحة اليوم ---------- */
 
@@ -221,6 +265,39 @@ body {
   margin: var(--space-3) 0 0;
   max-width: none;
 }
+/* مكونات الوجبة المسجّلة — كمية قابلة للتعديل لكل مكون */
+.entry-items {
+  list-style: none;
+  padding: 0;
+  margin: var(--space-3) 0 0;
+  display: grid;
+  gap: var(--space-2);
+  max-width: none;
+}
+.entry-item {
+  display: grid;
+  grid-template-columns: 1fr 112px;
+  gap: 2px var(--space-3);
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+}
+.entry-item-name { font-weight: 500; }
+.entry-item .inline-macros { grid-column: 1 / -1; }
+.entry-item-amount { position: relative; }
+.entry-item-amount input { min-block-size: 38px; padding: var(--space-1) var(--space-3); padding-inline-end: 40px; }
+.entry-item-amount .unit {
+  position: absolute;
+  inset-inline-end: var(--space-3);
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  color: var(--ink-muted);
+  font-size: 14px;
+  pointer-events: none;
+}
+
 .chip {
   background: var(--accent-soft);
   border-radius: var(--radius-full);
