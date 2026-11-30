@@ -215,10 +215,9 @@ function avgKcal(dates) {
  * يستمر الالتزام في يوم ما إذا:
  *  - سُجّل فيه طعام
  *  - وتحقق هدف البروتين بالكامل
- *  - ولم يتجاوز الهدفَ كلٌّ من:
- *      متوسط هذا اليوم والأيام الثلاثة التي قبله
- *      ومتوسط هذا اليوم والأيام الثلاثة التي بعده
- *    (إذا لم تكتمل الأيام الثلاثة التالية بعد، لا ينكسر الالتزام)
+ *  - وإذا تجاوز هدف السعرات، يجب أن تعوّضه الأيام الثلاثة التالية:
+ *      متوسط هذا اليوم والأيام الثلاثة التي بعده لا يتجاوز الهدف
+ *    (إذا لم تكتمل الأيام الثلاثة التالية بعد، لا ينكسر الالتزام حتى تكتمل)
  */
 function dayKeepsStreak(date) {
   const t = dayTotals(date);
@@ -226,9 +225,8 @@ function dayKeepsStreak(date) {
   const g = state.settings.goals;
   if (t.protein < g.protein) return false;
 
-  const before = avgKcal([0, -1, -2, -3].map((i) => addDays(date, i)));
-  if (before <= g.kcal) return true;
-  if (addDays(date, 3) >= todayStr()) return true; // الأيام التالية لم تكتمل بعد
+  if (t.kcal <= g.kcal) return true;
+  if (addDays(date, 3) >= todayStr()) return true; // فرصة التعويض لم تنتهِ بعد
   const after = avgKcal([0, 1, 2, 3].map((i) => addDays(date, i)));
   return after <= g.kcal;
 }
@@ -1014,7 +1012,7 @@ function viewCalendar() {
 
       <section class="card streak-card">
         <p class="streak-figure">${ICONS.flame} <strong>${daysWord(streak.length)}</strong> التزام متتالية</p>
-        <p class="form-note">يستمر الالتزام ما دمت تحقق هدف البروتين كاملاً. اليوم الذي يتجاوز هدف السعرات (${state.settings.goals.kcal}) لا يكسر السلسلة إلا إذا تجاوز الهدفَ متوسطُه مع الأيام الثلاثة التي قبله ومتوسطُه مع الأيام الثلاثة التي بعده معاً.</p>
+        <p class="form-note">يستمر الالتزام ما دمت تحقق هدف البروتين كاملاً. اليوم الذي يتجاوز هدف السعرات (${state.settings.goals.kcal}) يكسر السلسلة ما لم تعوّضه الأيام الثلاثة التالية، أي أن يبقى متوسطه معها ضمن الهدف.</p>
       </section>
 
       <section class="card calendar">
