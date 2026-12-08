@@ -1,12 +1,11 @@
 'use strict';
 
 /* =========================================================
-   حاسبة السعرات — تطبيق صفحة واحدة، البيانات محفوظة في المتصفح
+   حاسبة السعرات — تطبيق صفحة واحدة
+   البيانات عبر DB (db.js): Supabase مع حسابات، أو المتصفح إن لم تُضبط config.js
    ========================================================= */
 
 /* ---------- ثوابت ---------- */
-
-const STORAGE_KEY = 'calorie-calculator-v1';
 
 const MACROS = [
   { k: 'protein', l: 'بروتين', def: 'البروتين', short: 'ب', u: 'غ' },
@@ -23,7 +22,9 @@ const DEFAULT_STATE = {
     theme: 'system',
   },
   // أكلة: إما قيم مُدخلة مباشرة، أو مكونة من أكلات أخرى (items)؛ القيم لكمية qty
-  foods: [],  // {id, name, qty, unit, items: [{foodId, name, unit, amount, macros}], macros}
+  // isPublic: أكلة عامة يضيفها المشرف ويشوفها الجميع
+  foods: [],  // {id, ownerId, isPublic, name, qty, unit, items: [{foodId, name, unit, amount, macros}], macros}
+  // foodId = null للأكلات المسجّلة لليوم فقط (غير محفوظة)
   log: {},    // {'YYYY-MM-DD': [{id, v, foodId, name, unit, amount, base, items, macros}]}
 };
 
@@ -36,7 +37,15 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[c]));
 
-const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+/** معرّف UUID v4 (نفس صيغة معرّفات قاعدة البيانات) */
+function uid() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
@@ -129,77 +138,39 @@ const monthLabel = (d) => new Intl.DateTimeFormat(LOCALE, {
   month: 'long', year: 'numeric',
 }).format(d);
 
-/* ---------- الحالة والتخزين ---------- */
+/* ---------- الحالة والمزامنة ---------- */
 
-let state = load();
+let state = { ...clone(DEFAULT_STATE), isAdmin: false, email: null };
+DB.attach(() => state);
 
-function load() {
+/** الأكلات العامة يعدّلها المشرف فقط؛ الخاصة لصاحبها (ولا تصل لغيره أصلاً) */
+const canEdit = (f) => !f.isPublic || state.isAdmin;
+
+function dbErrorText(e) {
+  const msg = String(e?.message || e);
+  if (msg.includes('public_food_private_item')) return 'الأكلة العامة لا يمكن أن تحتوي مكوناً خاصاً';
+  if (msg.includes('public_food_in_use')) return 'هذه الأكلة مكوّن في أكلة عامة أخرى';
+  if (msg.includes('not_allowed') || msg.includes('row-level security')) return 'ليس لديك صلاحية لهذا التعديل';
+  if (msg.includes('local_storage_failed')) return 'تعذّر الحفظ في المتصفح';
+  if (/Failed to fetch|NetworkError/i.test(msg)) return 'تعذّر الاتصال — تحقق من الإنترنت';
+  return 'تعذّر الحفظ — حاول مرة أخرى';
+}
+
+/**
+ * يحفظ تغييراً سبق تطبيقه على الواجهة. عند الفشل ينبّه المستخدم
+ * ويعيد تحميل البيانات من قاعدة البيانات حتى لا تبقى الواجهة مختلفة عنها.
+ */
+async function persist(promise) {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return normalize(JSON.parse(raw));
-  } catch (e) { /* التخزين غير متاح */ }
-  return clone(DEFAULT_STATE);
-}
-
-function normalize(s) {
-  const base = clone(DEFAULT_STATE);
-  if (!s || typeof s !== 'object') return base;
-  return {
-    settings: {
-      goals: { ...base.settings.goals, ...(s.settings?.goals || {}) },
-      theme: s.settings?.theme || 'system',
-    },
-    foods: Array.isArray(s.foods) ? s.foods : migrateFoods(s),
-    log: migrateLog(s.log && typeof s.log === 'object' ? s.log : {}),
-  };
-}
-
-/* ترحيل البيانات القديمة: المكونات والوجبات صارت "أكلات" */
-
-function migrateFoods(s) {
-  const foods = [];
-  (s.ingredients || []).forEach((i) => foods.push({
-    id: i.id, name: i.name, qty: i.qty, unit: i.unit, items: [], macros: i.macros,
-  }));
-  (s.meals || []).forEach((m) => foods.push({
-    id: m.id, name: m.name, qty: 1, unit: 'حصة',
-    items: (m.items || []).map((i) => ({ foodId: i.ingId, name: i.name, unit: i.unit, amount: i.amount, macros: i.macros })),
-    macros: m.macros,
-  }));
-  return foods;
-}
-
-function migrateLog(log) {
-  Object.values(log).forEach((entries) => entries.forEach((e) => {
-    if (e.v === 2) return;
-    const servings = e.servings || 1;
-    e.foodId = e.foodId ?? e.mealId ?? null;
-    if (e.items?.length) {
-      e.items = e.items.map((i) => {
-        const base = i.base || { amount: i.amount, macros: i.macros };
-        const amount = round(i.amount * servings);
-        return { foodId: i.foodId ?? i.ingId ?? null, name: i.name, unit: i.unit, amount, base, macros: scaleFromBase(base, amount) };
-      });
-      e.macros = sumItems(e.items);
-    } else {
-      e.items = [];
-      e.unit = e.unit || 'حصة';
-      e.base = e.base || { amount: 1, macros: { ...e.macros } };
-      e.amount = servings * e.base.amount;
-      e.macros = scaleFromBase(e.base, e.amount);
-    }
-    delete e.servings;
-    delete e.mealId;
-    e.v = 2;
-  }));
-  return log;
-}
-
-function save() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    await promise;
+    return true;
   } catch (e) {
-    toast('تعذّر الحفظ في المتصفح');
+    console.error(e);
+    toast(dbErrorText(e));
+    if (DB.remote && DB.user) {
+      try { await reloadData(); render(); } catch (err) { console.error(err); }
+    }
+    return false;
   }
 }
 
@@ -309,8 +280,12 @@ function itemFromFood(food, amount) {
   };
 }
 
-/** يعيد حساب كل الأكلات المركّبة (بما فيها المتداخلة) بعد أي تعديل */
+/**
+ * يعيد حساب كل الأكلات المركّبة (بما فيها المتداخلة) بعد أي تعديل،
+ * ويرجع الأكلات القابلة للتعديل التي تغيّرت قيمها (لحفظها)
+ */
 function recomputeFoods() {
+  const before = new Map(state.foods.map((f) => [f.id, JSON.stringify([f.items, f.macros])]));
   const done = new Set();
   const visiting = new Set();
   const calc = (f) => {
@@ -327,12 +302,16 @@ function recomputeFoods() {
     done.add(f.id);
   };
   state.foods.forEach(calc);
+  return state.foods.filter((f) => canEdit(f) && before.get(f.id) !== JSON.stringify([f.items, f.macros]));
 }
 
-/** يسجّل أكلة في يوم — نسخة مستقلة لا تتأثر بتعديل الأكلة لاحقاً */
+/**
+ * يسجّل أكلة في يوم — نسخة مستقلة لا تتأثر بتعديل الأكلة لاحقاً.
+ * food.id = null لأكلة مؤقتة (لليوم فقط).
+ */
 function addFoodToDay(date, food) {
   if (!state.log[date]) state.log[date] = [];
-  state.log[date].push({
+  const entry = {
     id: uid(),
     v: 2,
     foodId: food.id,
@@ -342,8 +321,30 @@ function addFoodToDay(date, food) {
     base: { amount: food.qty, macros: { ...food.macros } },
     items: food.items.map((i) => ({ ...clone(i), base: { amount: i.amount, macros: { ...i.macros } } })),
     macros: { ...food.macros },
-  });
-  save();
+  };
+  state.log[date].push(entry);
+  persist(DB.saveEntry(date, entry, true));
+  return entry;
+}
+
+/** يحفظ أكلة مسجّلة لليوم فقط في الأكلات المحفوظة */
+function saveEntryAsFood(date, entry) {
+  const food = {
+    id: uid(),
+    ownerId: DB.user?.id || null,
+    isPublic: false,
+    name: entry.name,
+    qty: entry.amount || entry.base?.amount || 1,
+    unit: entry.unit,
+    items: entry.items.map(({ base, ...item }) => item),
+    macros: { ...entry.macros },
+  };
+  state.foods.push(food);
+  entry.foodId = food.id;
+  (async () => {
+    if (await persist(DB.saveFood(food, true))) persist(DB.saveEntry(date, entry, false));
+  })();
+  return food;
 }
 
 /** يغيّر كمية مكون واحد في أكلة مسجّلة ويعيد حساب مجموعها */
@@ -530,7 +531,7 @@ function viewToday(date) {
   const entriesHtml = entries.map((e) => `
     <article class="card entry" data-id="${e.id}">
       <div class="entry-head">
-        <h3>${esc(e.name)}</h3>
+        <h3>${esc(e.name)}${e.foodId ? '' : ' <span class="tag tag-pill tag-temp">لليوم فقط</span>'}</h3>
         ${e.items.length ? '' : `
           <label class="entry-item-amount entry-amount">
             <span class="sr-only">كمية ${esc(e.name)}</span>
@@ -553,6 +554,7 @@ function viewToday(date) {
             </li>`).join('')}
         </ul>` : ''}
       ${macroRow(e.macros)}
+      ${e.foodId ? '' : `<button class="btn btn-ghost btn-sm" data-save-food>${ICONS.plus} حفظ في أكلاتي</button>`}
     </article>`).join('');
 
   return {
@@ -589,6 +591,11 @@ function viewToday(date) {
         <button class="add-card" data-open-picker>
           ${ICONS.plus}<span>إضافة أكلة لهذا اليوم</span>
         </button>
+        <div class="temp-actions">
+          <a class="btn btn-secondary" href="#/food?date=${date}&temp=quick">${ICONS.plus} أكلة لليوم فقط</a>
+          <a class="btn btn-secondary" href="#/food?date=${date}&temp=combine">${ICONS.plus} تجميع أكلات</a>
+        </div>
+        <p class="form-note center">«لليوم فقط» و«التجميع» تُسجَّل في هذا اليوم بدون ما تنحفظ في أكلاتك.</p>
       </div>
 
       <dialog class="picker float" id="picker" aria-label="اختر أكلة">
@@ -598,39 +605,44 @@ function viewToday(date) {
         </div>
         <input type="search" placeholder="ابحث عن أكلة…" data-search aria-label="بحث">
         <ul class="picker-list" data-list></ul>
-        <a class="btn btn-secondary picker-new" href="#/food?date=${date}">${ICONS.plus} أكلة جديدة</a>
+        <a class="btn btn-secondary picker-new" href="#/food?date=${date}">${ICONS.plus} أكلة جديدة (تُحفظ)</a>
       </dialog>
 
       <a class="fab" href="#/" aria-label="العودة للرئيسية">${ICONS.back}</a>`,
 
     bind(root) {
-      // تعديل الحصص / الحذف
+      // تعديل الكميات / الحذف / الحفظ
       $$('.entry', root).forEach((card) => {
         const entry = entries.find((e) => e.id === card.dataset.id);
         $$('[data-item]', card).forEach((inp) => inp.addEventListener('change', () => {
           const n = readNum(inp);
           if (n == null || isNaN(n)) { toast('أدخل كمية صحيحة'); render(); return; }
           setEntryItemAmount(entry, Number(inp.dataset.item), n);
-          save();
           render();
+          persist(DB.saveEntry(date, entry, false));
         }));
         $('[data-entry-amount]', card)?.addEventListener('change', (ev) => {
           const n = readNum(ev.target);
           if (n == null || isNaN(n)) { toast('أدخل كمية صحيحة'); render(); return; }
           setEntryAmount(entry, n);
-          save();
           render();
+          persist(DB.saveEntry(date, entry, false));
         });
         $('[data-remove]', card).addEventListener('click', () => {
           state.log[date] = entries.filter((e) => e.id !== entry.id);
           if (!state.log[date].length) delete state.log[date];
-          save();
           render();
           toast('تم الحذف');
+          persist(DB.deleteEntry(entry.id));
+        });
+        $('[data-save-food]', card)?.addEventListener('click', () => {
+          const food = saveEntryAsFood(date, entry);
+          render();
+          toast(`حُفظت ${food.name} في أكلاتك`);
         });
       });
 
-      // نافذة اختيار الوجبة
+      // نافذة اختيار الأكلة
       const dlg = $('#picker', root);
       const list = $('[data-list]', dlg);
       const search = $('[data-search]', dlg);
@@ -640,7 +652,7 @@ function viewToday(date) {
         list.innerHTML = foods.length
           ? foods.map((f) => `
               <li><button class="picker-item" data-food="${f.id}">
-                <strong>${esc(f.name)} <span class="subtle">${fmt(f.qty)} ${esc(f.unit)}</span></strong>
+                <strong>${esc(f.name)} <span class="subtle">${fmt(f.qty)} ${esc(f.unit)}</span> ${publicBadge(f)}</strong>
                 <span class="inline-macros">${macroInline(f.macros)}</span>
               </button></li>`).join('')
           : `<li class="subtle">${state.foods.length ? 'لا توجد نتائج' : 'لا توجد أكلات محفوظة بعد.'}</li>`;
@@ -672,19 +684,28 @@ function viewToday(date) {
 // المسودات تبقى عند الانتقال لإنشاء أكلة فرعية ثم العودة (حتى مع زر رجوع المتصفح)
 const drafts = new Map();
 
+// أنواع الأكلة المؤقتة: تُسجَّل في اليوم فقط ولا تُحفظ في الأكلات
+const TEMP_MODES = {
+  quick:   { title: 'أكلة لليوم فقط',      name: 'أكلة سريعة' },
+  combine: { title: 'تجميع أكلات لليوم',   name: 'أكلة مجمّعة' },
+};
+
 function draftHref(d) {
   return `#/food${d.editId ? `/${d.editId}` : ''}?d=${d.key}`;
 }
 
-function newFoodDraft(food, date, parentKey = null) {
+function newFoodDraft(food, { date = null, parentKey = null, temp = null, isPublic = false } = {}) {
   const d = {
     key: uid(),
     editId: food?.id || null,
-    date: date || null,
+    date,
     parentKey,
+    temp,
+    autoRow: temp === 'combine',
+    isPublic: food ? Boolean(food.isPublic) : isPublic,
     name: food?.name || '',
-    qty: food?.qty ?? '',
-    unit: food?.unit || 'غ',
+    qty: food?.qty ?? (temp ? '1' : ''),
+    unit: food?.unit || (temp ? 'حصة' : 'غ'),
     direct: food && !food.items.length ? { ...food.macros } : {},
     items: food ? food.items.map((i) => ({ foodId: i.foodId, amount: i.amount, snap: { ...i } })) : [],
   };
@@ -708,52 +729,83 @@ function draftItemInfo(item) {
 
 const byName = (a, b) => a.name.localeCompare(b.name, 'ar');
 
+const publicBadge = (f) => (f.isPublic ? '<span class="tag tag-pill tag-public">عامة</span>' : '');
+
 function foodListItem(f) {
   return `
     <li class="saved-item">
       <div>
         <strong>${esc(f.name)}</strong>
         <span class="subtle">${fmt(f.qty)} ${esc(f.unit)}</span>
+        ${publicBadge(f)}
         ${f.items.length ? `<span class="tag tag-pill">${f.items.length} مكونات</span>` : ''}
         <div class="inline-macros">${macroInline(f.macros)}</div>
       </div>
-      <div class="saved-actions">
-        <a class="icon-btn icon-btn-sm" href="#/food/${f.id}" aria-label="تعديل ${esc(f.name)}">${ICONS.edit}</a>
-        <button class="icon-btn icon-btn-sm danger" data-delete="${f.id}" aria-label="حذف ${esc(f.name)}">${ICONS.trash}</button>
-      </div>
+      ${canEdit(f) ? `
+        <div class="saved-actions">
+          <a class="icon-btn icon-btn-sm" href="#/food/${f.id}" aria-label="تعديل ${esc(f.name)}">${ICONS.edit}</a>
+          <button class="icon-btn icon-btn-sm danger" data-delete="${f.id}" aria-label="حذف ${esc(f.name)}">${ICONS.trash}</button>
+        </div>` : ''}
     </li>`;
+}
+
+/** يحفظ أكلة ثم الأكلات المركّبة التي تغيّرت بسببها */
+async function persistFood(food, isNew, dependents) {
+  if (!(await persist(DB.saveFood(food, isNew)))) return;
+  for (const f of dependents) {
+    if (!(await persist(DB.saveFood(f, false)))) return;
+  }
 }
 
 function viewFood(id, query) {
   let draft = drafts.get(query.get('d'));
   if (!draft) {
-    const food = id ? findFood(id) : null;
-    draft = newFoodDraft(food, isValidYmd(query.get('date')) ? query.get('date') : null);
+    let food = id ? findFood(id) : null;
+    if (food && !canEdit(food)) food = null; // أكلة عامة والمستخدم ليس مشرفاً
+    const date = isValidYmd(query.get('date')) ? query.get('date') : null;
+    const temp = date && TEMP_MODES[query.get('temp')] ? query.get('temp') : null;
+    draft = newFoodDraft(food, { date, temp });
     history.replaceState(null, '', draftHref(draft));
   }
   const editing = draft.editId ? findFood(draft.editId) : null;
   const parent = draft.parentKey ? drafts.get(draft.parentKey) : null;
+  const temp = draft.temp ? TEMP_MODES[draft.temp] : null;
   const backHref = parent ? draftHref(parent) : draft.date ? `#/today/${draft.date}` : '#/';
-  const title = editing ? 'تعديل أكلة' : parent ? 'أكلة جديدة' : 'إضافة أكلة';
-  const logLabel = draft.date && draft.date !== todayStr() ? esc(dateLabel(draft.date)) : 'اليوم';
+  const title = temp ? temp.title : editing ? 'تعديل أكلة' : parent ? 'أكلة جديدة' : 'إضافة أكلة';
+  const dayLabel = draft.date && draft.date !== todayStr() ? esc(dateLabel(draft.date)) : 'اليوم';
+  const showPublic = state.isAdmin && DB.remote && !temp;
 
-  // الأكلات التي يمكن إضافتها كمكونات (لا تحتوي على الأكلة نفسها لمنع التكرار اللانهائي)
+  // الأكلات المتاحة كمكونات: لا تحتوي الأكلة نفسها (منعاً للتكرار اللانهائي)،
+  // والأكلة العامة مكوناتها عامة فقط
   const selectable = () => state.foods
     .filter((f) => f.id !== draft.editId && !(draft.editId && containsFood(f, draft.editId)))
+    .filter((f) => !draft.isPublic || f.isPublic)
     .sort(byName);
 
   const foods = [...state.foods].sort(byName);
+
+  let actions;
+  if (temp) {
+    actions = `<button class="btn btn-primary" type="submit" value="temp">إضافة إلى ${dayLabel}</button>`;
+  } else if (parent) {
+    actions = '<button class="btn btn-primary" type="submit" value="save">حفظ وإضافتها كمكون</button>';
+  } else {
+    actions = `
+      <button class="btn btn-primary" type="submit" value="save">${editing ? 'حفظ التعديلات' : 'حفظ الأكلة'}</button>
+      <button class="btn btn-secondary" type="submit" value="log">حفظ وإضافة إلى ${dayLabel}</button>`;
+  }
 
   return {
     title,
     html: `
       ${topBar(title, { back: backHref })}
+      ${temp ? `<p class="notice">لن تُحفظ في أكلاتك — تُسجَّل في ${dayLabel} فقط. تقدر تحفظها لاحقاً من صفحة اليوم.</p>` : ''}
       ${parent ? `<p class="form-note">ستُضاف هذه الأكلة كمكون في «${esc(parent.name || 'الأكلة السابقة')}» بعد حفظها.</p>` : ''}
 
       <form class="card form" novalidate>
         <label class="field">
-          <span class="field-label">اسم الأكلة</span>
-          <input name="name" type="text" required placeholder="مثال: كوكو بوبس مع حليب" value="${esc(draft.name)}">
+          <span class="field-label">اسم الأكلة ${temp ? '<small>(اختياري)</small>' : ''}</span>
+          <input name="name" type="text" ${temp ? '' : 'required'} placeholder="${temp ? esc(temp.name) : 'مثال: كوكو بوبس مع حليب'}" value="${esc(draft.name)}">
         </label>
 
         <div class="qty-row">
@@ -768,28 +820,38 @@ function viewFood(id, query) {
           </fieldset>
         </div>
 
-        <h2 class="section-title">القيم الغذائية</h2>
-        <p class="form-note" data-mode-note></p>
-        <div data-macros></div>
-        <p class="hint" data-hint aria-live="polite"></p>
+        ${showPublic ? `
+          <label class="check">
+            <input type="checkbox" name="isPublic" ${draft.isPublic ? 'checked' : ''}>
+            <span>أكلة عامة — يشوفها كل المستخدمين</span>
+          </label>` : ''}
 
-        <h2 class="section-title">المكونات <small class="subtle">(اختياري)</small></h2>
-        <p class="form-note">إذا كانت هذه الأكلة تتكون من أكلات أخرى أضفها هنا، وستُحسب القيم من مجموعها.</p>
+        ${draft.temp === 'combine' ? '' : `
+          <h2 class="section-title">القيم الغذائية</h2>
+          <p class="form-note" data-mode-note></p>
+          <div data-macros></div>
+          <p class="hint" data-hint aria-live="polite"></p>`}
+
+        <h2 class="section-title">المكونات ${draft.temp === 'combine' ? '' : '<small class="subtle">(اختياري)</small>'}</h2>
+        <p class="form-note">${draft.temp === 'combine'
+          ? 'اختر الأكلات وكمياتها، وتُجمع قيمها في أكلة وحدة.'
+          : 'إذا كانت هذه الأكلة تتكون من أكلات أخرى أضفها هنا، وستُحسب القيم من مجموعها.'}</p>
         <ul class="ing-rows" data-rows></ul>
         <button type="button" class="add-card add-card-sm" data-add-row>
           ${ICONS.plus}<span>إضافة مكون</span>
         </button>
         <a class="link-sm" href="#" data-new-child>المكون غير موجود؟ أنشئ أكلة جديدة</a>
 
-        <div class="form-actions">
-          ${parent
-            ? '<button class="btn btn-primary" type="submit" value="save">حفظ وإضافتها كمكون</button>'
-            : `<button class="btn btn-primary" type="submit" value="save">${editing ? 'حفظ التعديلات' : 'حفظ الأكلة'}</button>
-               <button class="btn btn-secondary" type="submit" value="log">حفظ وإضافة إلى ${logLabel}</button>`}
-        </div>
+        ${draft.temp === 'combine' ? `
+          <h2 class="section-title">المجموع</h2>
+          <div data-macros></div>
+          <p class="form-note" data-mode-note hidden></p>
+          <p class="hint" data-hint hidden></p>` : ''}
+
+        <div class="form-actions">${actions}</div>
       </form>
 
-      ${foods.length && !parent ? `
+      ${foods.length && !parent && !temp ? `
         <h2 class="section-title">الأكلات المحفوظة</h2>
         ${foods.length > 6 ? '<input type="search" class="list-search" placeholder="ابحث…" data-list-search aria-label="بحث في الأكلات">' : ''}
         <ul class="saved-list" data-saved>${foods.map(foodListItem).join('')}</ul>` : ''}`,
@@ -813,12 +875,19 @@ function viewFood(id, query) {
       form.elements.name.addEventListener('input', (ev) => { draft.name = ev.target.value; });
       form.elements.qty.addEventListener('input', (ev) => { draft.qty = ev.target.value.trim(); syncQtyNote(); });
       $$('input[name="unit"]', form).forEach((r) => r.addEventListener('change', () => { draft.unit = r.value; syncQtyNote(); }));
+      form.elements.isPublic?.addEventListener('change', (ev) => {
+        draft.isPublic = ev.target.checked;
+        renderRows();
+        if (draft.isPublic && draft.items.some((i) => !findFood(i.foodId)?.isPublic)) {
+          toast('الأكلة العامة لازم تكون كل مكوناتها عامة');
+        }
+      });
 
       const totals = () => sumItems(draft.items.map(draftItemInfo).filter(Boolean));
 
       // حقول الماكروز: محسوبة من المكونات إن وُجدت، وإلا تُدخل يدوياً
       const renderMacros = () => {
-        const fromItems = draft.items.length > 0;
+        const fromItems = draft.items.length > 0 || draft.temp === 'combine';
         macrosEl.innerHTML = macroFields(fromItems ? totals() : draft.direct, { disabled: fromItems });
         if (!fromItems) {
           $$('input', macrosEl).forEach((inp) => inp.addEventListener('input', () => {
@@ -830,18 +899,18 @@ function viewFood(id, query) {
       };
 
       const options = (selected) => selectable().map((f) =>
-        `<option value="${f.id}" ${f.id === selected ? 'selected' : ''}>${esc(f.name)}</option>`).join('');
+        `<option value="${f.id}" ${f.id === selected ? 'selected' : ''}>${esc(f.name)}${f.isPublic && !draft.isPublic ? ' (عامة)' : ''}</option>`).join('');
 
       const renderRows = () => {
         rowsEl.innerHTML = draft.items.map((item, idx) => {
           const info = draftItemInfo(item);
-          const missing = !findFood(item.foodId);
+          const listed = selectable().some((f) => f.id === item.foodId);
           return `
             <li class="ing-row" data-idx="${idx}">
               <label class="field ing-name">
                 <span class="sr-only">المكون</span>
                 <select data-ing>
-                  ${missing && info ? `<option value="" selected>${esc(info.name)} (محذوفة)</option>` : ''}
+                  ${!listed && info ? `<option value="" selected>${esc(info.name)} (${findFood(item.foodId) ? 'غير متاحة هنا' : 'محذوفة'})</option>` : ''}
                   ${options(item.foodId)}
                 </select>
               </label>
@@ -863,7 +932,7 @@ function viewFood(id, query) {
           draft.qty = '1';
           draft.unit = 'حصة';
           form.elements.qty.value = '1';
-          $(`input[name="unit"][value="حصة"]`, form).checked = true;
+          $('input[name="unit"][value="حصة"]', form).checked = true;
         }
       };
 
@@ -892,33 +961,40 @@ function viewFood(id, query) {
       });
 
       const startChild = () => {
-        const child = newFoodDraft(null, null, draft.key);
+        const child = newFoodDraft(null, { parentKey: draft.key, isPublic: draft.isPublic });
         location.hash = draftHref(child);
       };
 
-      $('[data-add-row]', form).addEventListener('click', () => {
+      const addRow = () => {
         const list = selectable();
         if (!list.length) {
           toast('لا توجد أكلات محفوظة بعد — أنشئ المكون أولاً');
           startChild();
-          return;
+          return false;
         }
         defaultServing();
         draft.items.push({ foodId: list[0].id, amount: list[0].qty });
         renderRows();
         $$('[data-ing]', rowsEl).pop()?.focus();
-      });
+        return true;
+      };
+
+      $('[data-add-row]', form).addEventListener('click', addRow);
       $('[data-new-child]', form).addEventListener('click', (ev) => { ev.preventDefault(); startChild(); });
 
       renderRows();
+      if (draft.autoRow) {
+        draft.autoRow = false;
+        if (state.foods.length) addRow();
+      }
 
       form.addEventListener('submit', (ev) => {
         ev.preventDefault();
-        const action = ev.submitter?.value || 'save';
-        const name = form.elements.name.value.trim();
+        const action = ev.submitter?.value || (draft.temp ? 'temp' : 'save');
+        const name = form.elements.name.value.trim() || (temp ? temp.name : '');
         if (!name) { toast('أدخل اسم الأكلة'); form.elements.name.focus(); return; }
         let qty = readNum(form.elements.qty);
-        if (qty == null && draft.items.length) qty = 1;
+        if (qty == null && (draft.items.length || temp)) qty = 1;
         if (!qty || isNaN(qty)) { toast('أدخل كمية أكبر من صفر'); form.elements.qty.focus(); return; }
         const unit = form.elements.unit.value;
 
@@ -927,23 +1003,42 @@ function viewFood(id, query) {
         if (draft.items.length) {
           const infos = draft.items.map(draftItemInfo).filter(Boolean);
           if (infos.some((i) => !i.amount)) { toast('أدخل كمية لكل مكون'); return; }
+          if (draft.isPublic && !temp && draft.items.some((i) => !findFood(i.foodId)?.isPublic)) {
+            toast('الأكلة العامة لازم تكون كل مكوناتها عامة');
+            return;
+          }
           items = infos;
           macros = sumItems(items);
+        } else if (draft.temp === 'combine') {
+          toast('أضف أكلة واحدة على الأقل');
+          return;
         } else {
           const r = solveMissing(readMacroFields(form));
           if (!r.ok) { toast(r.error); return; }
           macros = r.values;
         }
 
+        // أكلة لليوم فقط: تُسجَّل ولا تُحفظ
+        if (action === 'temp') {
+          const target = draft.date || todayStr();
+          drafts.delete(draft.key);
+          addFoodToDay(target, { id: null, name, qty, unit, items, macros });
+          toast(`أُضيفت ${name} إلى ${target === todayStr() ? 'اليوم' : dateLabel(target)}`);
+          location.hash = target === todayStr() ? '#/today' : `#/today/${target}`;
+          return;
+        }
+
+        const isNew = !editing;
         let food = editing;
-        if (food) Object.assign(food, { name, qty, unit, items, macros });
-        else {
-          food = { id: uid(), name, qty, unit, items, macros };
+        if (food) {
+          Object.assign(food, { name, qty, unit, items, macros, isPublic: draft.isPublic });
+        } else {
+          food = { id: uid(), ownerId: DB.user?.id || null, isPublic: draft.isPublic, name, qty, unit, items, macros };
           state.foods.push(food);
         }
-        recomputeFoods();
-        save();
+        const dependents = recomputeFoods().filter((f) => f.id !== food.id);
         drafts.delete(draft.key);
+        persistFood(food, isNew, dependents);
 
         if (parent) {
           if (parent.qty === '') { parent.qty = '1'; parent.unit = 'حصة'; }
@@ -977,7 +1072,7 @@ function viewFood(id, query) {
         const note = users ? ` الأكلات التي تحتويها (${users}) ستحتفظ بقيمها الحالية.` : '';
         if (!confirm(`حذف «${f.name}»؟${note} لن تتأثر الأيام المسجّلة.`)) return;
         state.foods = state.foods.filter((x) => x.id !== f.id);
-        save();
+        persist(DB.deleteFood(f.id));
         if (draft.editId === f.id) { drafts.delete(draft.key); location.hash = '#/food'; } else render();
       });
     },
@@ -1067,6 +1162,27 @@ function viewSettings() {
     html: `
       ${topBar('الإعدادات')}
 
+      ${DB.remote ? `
+        <section class="card form">
+          <h2 class="section-title">الحساب</h2>
+          <p class="account-line">
+            <span class="subtle">مسجّل باسم</span>
+            <bdi class="account-email">${esc(state.email)}</bdi>
+            ${state.isAdmin ? '<span class="tag tag-pill tag-public">مشرف</span>' : ''}
+          </p>
+          <details class="password-box">
+            <summary>تغيير كلمة المرور</summary>
+            <form class="form" data-password novalidate>
+              ${passwordFields('new-password')}
+              <p class="hint is-error" data-error aria-live="polite"></p>
+              <div class="form-actions"><button class="btn btn-secondary" type="submit">تحديث كلمة المرور</button></div>
+            </form>
+          </details>
+          <div class="form-actions">
+            <button class="btn btn-secondary" type="button" data-signout>تسجيل الخروج</button>
+          </div>
+        </section>` : ''}
+
       <form class="card form" data-goals novalidate>
         <h2 class="section-title">الأهداف اليومية</h2>
         <p class="form-note">اترك حقلاً واحداً فارغاً ليُحسب من الباقي.</p>
@@ -1087,14 +1203,17 @@ function viewSettings() {
 
       <section class="card form">
         <h2 class="section-title">البيانات</h2>
-        <p class="form-note">بياناتك محفوظة في هذا المتصفح فقط. صدّرها كنسخة احتياطية أو لنقلها إلى جهاز آخر.</p>
+        <p class="form-note">${DB.remote
+          ? 'بياناتك محفوظة في حسابك. تقدر تنزّل نسخة منها.'
+          : 'بياناتك محفوظة في هذا المتصفح فقط. صدّرها كنسخة احتياطية أو لنقلها إلى جهاز آخر.'}</p>
         <div class="form-actions">
-          <button class="btn btn-secondary" type="button" data-export>تصدير نسخة احتياطية</button>
-          <label class="btn btn-secondary file-btn">
-            استيراد نسخة
-            <input type="file" accept="application/json,.json" data-import hidden>
-          </label>
-          <button class="btn btn-ghost danger" type="button" data-reset>حذف كل البيانات</button>
+          <button class="btn btn-secondary" type="button" data-export>تصدير نسخة</button>
+          ${DB.remote ? '' : `
+            <label class="btn btn-secondary file-btn">
+              استيراد نسخة
+              <input type="file" accept="application/json,.json" data-import hidden>
+            </label>`}
+          <button class="btn btn-ghost danger" type="button" data-reset>حذف كل بياناتي</button>
         </div>
       </section>`,
 
@@ -1107,19 +1226,34 @@ function viewSettings() {
         if (!r.ok) { toast(r.error); return; }
         if (!r.values.kcal) { toast('هدف السعرات يجب أن يكون أكبر من صفر'); return; }
         state.settings.goals = r.values;
-        save();
         render();
         toast('تم حفظ الأهداف');
+        persist(DB.saveSettings(state.settings));
       });
 
       $$('input[name="theme"]', root).forEach((inp) => inp.addEventListener('change', () => {
         state.settings.theme = inp.value;
-        save();
         applyTheme();
+        persist(DB.saveSettings(state.settings));
       }));
 
+      $('[data-signout]', root)?.addEventListener('click', async () => {
+        try { await DB.signOut(); } catch (e) { toast(authErrorText(e)); return; }
+        handleAuthEvent('SIGNED_OUT', null);
+      });
+
+      const pwForm = $('[data-password]', root);
+      pwForm && wireAuthForm(pwForm, async () => {
+        const password = checkPasswords(pwForm);
+        await DB.updatePassword(password);
+        pwForm.reset();
+        pwForm.closest('details').open = false;
+        toast('تم تحديث كلمة المرور');
+      });
+
       $('[data-export]', root).addEventListener('click', () => {
-        const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+        const own = { settings: state.settings, foods: state.foods.filter(canEdit), log: state.log };
+        const blob = new Blob([JSON.stringify(own, null, 2)], { type: 'application/json' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
         a.download = `calories-backup-${todayStr()}.json`;
@@ -1129,15 +1263,17 @@ function viewSettings() {
         setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       });
 
-      $('[data-import]', root).addEventListener('change', async (ev) => {
+      $('[data-import]', root)?.addEventListener('change', async (ev) => {
         const file = ev.target.files[0];
         if (!file) return;
         try {
           const data = JSON.parse(await file.text());
-          if (!data || !data.settings || !(Array.isArray(data.foods) || Array.isArray(data.meals))) throw new Error('bad');
+          if (!data || !data.settings || !Array.isArray(data.foods) || typeof data.log !== 'object') throw new Error('bad');
           if (!confirm('سيتم استبدال بياناتك الحالية بالنسخة المستوردة. متابعة؟')) return;
-          state = normalize(data);
-          save();
+          state.settings = { goals: { ...DEFAULT_STATE.settings.goals, ...data.settings.goals }, theme: data.settings.theme || 'system' };
+          state.foods = data.foods;
+          state.log = data.log || {};
+          await persist(DB.replaceAll());
           applyTheme();
           render();
           toast('تم استيراد البيانات');
@@ -1149,43 +1285,290 @@ function viewSettings() {
       });
 
       $('[data-reset]', root).addEventListener('click', () => {
-        if (!confirm('سيتم حذف كل الأكلات والسجلات نهائياً. هل أنت متأكد؟')) return;
-        state = clone(DEFAULT_STATE);
-        save();
+        const what = DB.remote ? 'كل أكلاتك الخاصة وسجلاتك' : 'كل الأكلات والسجلات';
+        if (!confirm(`سيتم حذف ${what} نهائياً. هل أنت متأكد؟`)) return;
+        state.foods = state.foods.filter((f) => f.isPublic);
+        state.log = {};
+        state.settings = clone(DEFAULT_STATE.settings);
         applyTheme();
         render();
         toast('تم حذف البيانات');
+        persist(DB.resetAll(state.settings));
       });
     },
   };
 }
 
 /* =========================================================
-   التوجيه
+   الحسابات: الدخول، التسجيل، استرجاع كلمة المرور
    ========================================================= */
+
+function authErrorText(e) {
+  const msg = String(e?.message || e);
+  if (/Invalid login credentials/i.test(msg)) return 'البريد الإلكتروني أو كلمة المرور غير صحيحة';
+  if (/already registered|already been registered/i.test(msg)) return 'هذا البريد مسجّل مسبقاً — سجّل دخولك';
+  if (/Password should be at least|weak password/i.test(msg)) return 'كلمة المرور لازم تكون 6 أحرف على الأقل';
+  if (/should be different/i.test(msg)) return 'كلمة المرور الجديدة لازم تختلف عن القديمة';
+  if (/Email not confirmed/i.test(msg)) return 'البريد غير مؤكد بعد';
+  if (/invalid.*email|email.*invalid|validate email/i.test(msg)) return 'البريد الإلكتروني غير صحيح';
+  if (/rate limit|too many|security purposes/i.test(msg)) return 'محاولات كثيرة — انتظر قليلاً ثم حاول';
+  if (/Failed to fetch|NetworkError|network/i.test(msg)) return 'تعذّر الاتصال — تحقق من الإنترنت';
+  if (/mismatch/.test(msg)) return 'كلمتا المرور غير متطابقتين';
+  if (/too_short/.test(msg)) return 'كلمة المرور لازم تكون 6 أحرف على الأقل';
+  if (/bad_email/.test(msg)) return 'البريد الإلكتروني غير صحيح';
+  return 'حدث خطأ، حاول مرة أخرى';
+}
+
+const emailField = () => `
+  <label class="field">
+    <span class="field-label">البريد الإلكتروني</span>
+    <input name="email" type="email" autocomplete="email" inputmode="email" dir="ltr" required>
+  </label>`;
+
+function passwordFields(autocomplete) {
+  return `
+    <label class="field">
+      <span class="field-label">كلمة المرور <small>(6 أحرف على الأقل)</small></span>
+      <input name="password" type="password" autocomplete="${autocomplete}" dir="ltr" minlength="6" required>
+    </label>
+    <label class="field">
+      <span class="field-label">تأكيد كلمة المرور</span>
+      <input name="confirm" type="password" autocomplete="${autocomplete}" dir="ltr" minlength="6" required>
+    </label>`;
+}
+
+function readEmail(form) {
+  const email = form.elements.email.value.trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('bad_email');
+  return email;
+}
+
+function checkPasswords(form) {
+  const password = form.elements.password.value;
+  if (password.length < 6) throw new Error('too_short');
+  if (form.elements.confirm && password !== form.elements.confirm.value) throw new Error('mismatch');
+  return password;
+}
+
+/** يربط نموذجاً بدالة غير متزامنة: يعطّل الزر أثناء الإرسال ويعرض الخطأ */
+function wireAuthForm(form, handler) {
+  const errEl = $('[data-error]', form);
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const btn = $('button[type="submit"]', form);
+    errEl.textContent = '';
+    btn.disabled = true;
+    try {
+      await handler();
+    } catch (e) {
+      console.error(e);
+      errEl.textContent = authErrorText(e);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+function authPage(title, body, links) {
+  return `
+    <div class="auth">
+      <header class="auth-head">
+        <span class="auth-icon">${ICONS.meal}</span>
+        <h1>حاسبة السعرات</h1>
+      </header>
+      <form class="card form auth-card" novalidate>
+        <h2 class="section-title">${title}</h2>
+        ${body}
+        <p class="hint is-error" data-error aria-live="polite"></p>
+        <p class="hint" data-ok aria-live="polite"></p>
+      </form>
+      <p class="auth-links">${links}</p>
+    </div>`;
+}
+
+function viewLogin() {
+  return {
+    title: 'تسجيل الدخول',
+    html: authPage('تسجيل الدخول', `
+      ${emailField()}
+      <label class="field">
+        <span class="field-label">كلمة المرور</span>
+        <input name="password" type="password" autocomplete="current-password" dir="ltr" required>
+      </label>
+      <button class="btn btn-primary" type="submit">دخول</button>`,
+      '<a href="#/signup">إنشاء حساب جديد</a> · <a href="#/forgot">نسيت كلمة المرور؟</a>'),
+    bind(root) {
+      const form = $('form', root);
+      wireAuthForm(form, async () => {
+        const email = readEmail(form);
+        if (!form.elements.password.value) throw new Error('too_short');
+        await DB.signIn(email, form.elements.password.value);
+        await handleAuthEvent('SIGNED_IN', DB.user);
+      });
+    },
+  };
+}
+
+function viewSignup() {
+  return {
+    title: 'إنشاء حساب',
+    html: authPage('إنشاء حساب جديد', `
+      ${emailField()}
+      ${passwordFields('new-password')}
+      <button class="btn btn-primary" type="submit">إنشاء الحساب</button>`,
+      'عندك حساب؟ <a href="#/login">سجّل دخولك</a>'),
+    bind(root) {
+      const form = $('form', root);
+      wireAuthForm(form, async () => {
+        const email = readEmail(form);
+        const password = checkPasswords(form);
+        const { needsConfirmation } = await DB.signUp(email, password);
+        if (needsConfirmation) {
+          $('[data-ok]', form).textContent = 'أرسلنا رابط تأكيد إلى بريدك — افتحه ثم سجّل دخولك.';
+          return;
+        }
+        await handleAuthEvent('SIGNED_IN', DB.user);
+      });
+    },
+  };
+}
+
+function viewForgot() {
+  return {
+    title: 'استرجاع كلمة المرور',
+    html: authPage('استرجاع كلمة المرور', `
+      <p class="form-note">اكتب بريدك وبنرسل لك رابط لتعيين كلمة مرور جديدة.</p>
+      ${emailField()}
+      <button class="btn btn-primary" type="submit">إرسال الرابط</button>`,
+      '<a href="#/login">الرجوع لتسجيل الدخول</a>'),
+    bind(root) {
+      const form = $('form', root);
+      wireAuthForm(form, async () => {
+        await DB.sendPasswordReset(readEmail(form));
+        $('[data-ok]', form).textContent = 'إذا كان البريد مسجّلاً، بيوصلك رابط خلال دقائق.';
+      });
+    },
+  };
+}
+
+function viewReset() {
+  return {
+    title: 'كلمة مرور جديدة',
+    html: authPage('تعيين كلمة مرور جديدة', `
+      ${passwordFields('new-password')}
+      <button class="btn btn-primary" type="submit">حفظ كلمة المرور</button>`,
+      '<a href="#/">تخطي</a>'),
+    bind(root) {
+      const form = $('form', root);
+      wireAuthForm(form, async () => {
+        await DB.updatePassword(checkPasswords(form));
+        toast('تم تحديث كلمة المرور');
+        location.hash = '#/';
+      });
+    },
+  };
+}
+
+function viewMessage(title, text) {
+  return {
+    title,
+    html: `
+      <div class="auth">
+        <header class="auth-head">
+          <span class="auth-icon">${ICONS.meal}</span>
+          <h1>حاسبة السعرات</h1>
+        </header>
+        <div class="card center-card" role="status">
+          ${title === 'جارِ التحميل' ? '<span class="spinner" aria-hidden="true"></span>' : ''}
+          <p>${esc(text)}</p>
+        </div>
+      </div>`,
+  };
+}
+
+/* =========================================================
+   التوجيه والتشغيل
+   ========================================================= */
+
+const AUTH_ROUTES = ['login', 'signup', 'forgot'];
+let ready = false;       // اكتمل تحميل البيانات
+let bootError = null;
+let loadedUserId = null; // صاحب البيانات المحمّلة حالياً
+
+/** يحمّل بيانات المستخدم الحالي من قاعدة البيانات (أو المتصفح) */
+async function reloadData() {
+  const data = await DB.load(DEFAULT_STATE);
+  state = data;
+  // أكلاتي المركّبة التي تغيّرت قيم مكوناتها العامة منذ آخر حفظ
+  recomputeFoods().forEach((f) => DB.saveFood(f, false).catch((e) => console.error(e)));
+  applyTheme();
+}
+
+/** تغيّر حالة الدخول (من Supabase أو بعد الدخول/الخروج يدوياً) */
+async function handleAuthEvent(event, user) {
+  if (!DB.remote) return;
+  if (!user) {
+    if (loadedUserId !== null || event === 'SIGNED_OUT') {
+      loadedUserId = null;
+      state = { ...clone(DEFAULT_STATE), isAdmin: false, email: null };
+      drafts.clear();
+      applyTheme();
+      location.hash = '#/login';
+      render();
+    }
+    return;
+  }
+  if (user.id === loadedUserId) return;
+  loadedUserId = user.id;
+  ready = false;
+  render();
+  try {
+    await reloadData();
+  } catch (e) {
+    console.error(e);
+    bootError = 'تعذّر تحميل بياناتك — تحقق من الاتصال وحدّث الصفحة';
+  }
+  ready = true;
+  const route = (location.hash.slice(2).split(/[/?]/)[0]) || '';
+  if (AUTH_ROUTES.includes(route)) location.hash = '#/';
+  else render();
+}
 
 function render() {
   const hash = location.hash.slice(1) || '/';
   const [path, qs] = hash.split('?');
   const parts = path.split('/').filter(Boolean);
   const query = new URLSearchParams(qs || '');
+  const route = parts[0] || 'home';
 
   let view;
-  switch (parts[0]) {
-    case 'today':
-      view = viewToday(isValidYmd(parts[1]) ? parts[1] : todayStr());
-      break;
-    case 'food':        view = viewFood(parts[1], query); break;
-    case 'meal':        // روابط قديمة
-    case 'ingredient':  view = viewFood(null, query); break;
-    case 'calendar':    view = viewCalendar(); break;
-    case 'settings':    view = viewSettings(); break;
-    default:            view = viewHome();
+  if (bootError) {
+    view = viewMessage('خطأ', bootError);
+  } else if (!ready) {
+    view = viewMessage('جارِ التحميل', 'جارِ التحميل…');
+  } else if (DB.remote && !DB.user) {
+    if (route === 'signup') view = viewSignup();
+    else if (route === 'forgot') view = viewForgot();
+    else {
+      if (route !== 'login') history.replaceState(null, '', '#/login');
+      view = viewLogin();
+    }
+  } else {
+    switch (route) {
+      case 'today':
+        view = viewToday(isValidYmd(parts[1]) ? parts[1] : todayStr());
+        break;
+      case 'food':      view = viewFood(parts[1], query); break;
+      case 'calendar':  view = viewCalendar(); break;
+      case 'settings':  view = viewSettings(); break;
+      case 'reset':     view = DB.remote ? viewReset() : viewHome(); break;
+      default:          view = viewHome();
+    }
   }
 
   const root = $('#app');
   root.innerHTML = view.html;
-  root.dataset.view = parts[0] || 'home';
+  root.dataset.view = route;
   document.title = view.title === 'حاسبة السعرات' ? view.title : `${view.title} — حاسبة السعرات`;
   view.bind?.(root);
 }
@@ -1198,5 +1581,37 @@ window.addEventListener('hashchange', () => {
   render();
 });
 
-applyTheme();
-render();
+async function boot() {
+  applyTheme();
+  render();
+  try {
+    await DB.init();
+  } catch (e) {
+    console.error(e);
+    bootError = 'تعذّر الاتصال بقاعدة البيانات — تحقق من الإنترنت وحدّث الصفحة';
+    render();
+    return;
+  }
+
+  // رابط استرجاع كلمة المرور يرجع بـ ?recovery=1 — ننظف الرابط ونفتح صفحة كلمة المرور الجديدة
+  const recovery = new URLSearchParams(location.search).has('recovery');
+  if (location.search) {
+    history.replaceState(null, '', location.pathname + (recovery && DB.user ? '#/reset' : location.hash));
+  }
+
+  loadedUserId = DB.user?.id || null;
+  DB.onAuthChange(handleAuthEvent);
+
+  if (!DB.remote || DB.user) {
+    try {
+      await reloadData();
+    } catch (e) {
+      console.error(e);
+      bootError = 'تعذّر تحميل بياناتك — تحقق من الاتصال وحدّث الصفحة';
+    }
+  }
+  ready = true;
+  render();
+}
+
+boot();

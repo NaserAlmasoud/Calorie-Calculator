@@ -632,3 +632,82 @@ input[inputmode="decimal"] { text-align: right; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+/* ---------- الأكلات المؤقتة والعامة ---------- */
+
+.tag-public { background: var(--accent); color: var(--on-accent); }
+.tag-temp { background: var(--bg-sunken); color: var(--ink-muted); font-size: 12px; vertical-align: middle; }
+.entry-head h3 .tag { margin-inline: var(--space-2) 0; }
+
+.btn-sm { padding: var(--space-2) var(--space-3); font-size: 14px; margin-block-start: var(--space-3); }
+.btn-sm .icon { inline-size: 18px; block-size: 18px; }
+
+.temp-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}
+.temp-actions .btn { padding-inline: var(--space-3); }
+.temp-actions .icon { inline-size: 18px; block-size: 18px; }
+.entries > .form-note { margin: 0; font-size: 14px; }
+
+.notice {
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 24px;
+  max-width: none;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  cursor: pointer;
+}
+.check input { inline-size: 20px; block-size: 20px; min-block-size: 0; accent-color: var(--accent); flex: none; }
+
+/* ---------- صفحات الحساب ---------- */
+
+.auth { max-inline-size: 440px; margin-inline: auto; padding-block-start: var(--space-8); }
+.auth-head { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); margin-block-end: var(--space-6); }
+.auth-head h1 { margin: 0; }
+.auth-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 64px;
+  block-size: 64px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.auth-icon .icon { inline-size: 34px; block-size: 34px; }
+.auth-card .btn-primary { inline-size: 100%; min-block-size: 48px; }
+.auth-card input[dir="ltr"] { text-align: left; }
+.auth-links { text-align: center; margin: var(--space-4) auto 0; font-size: 16px; }
+.hint[data-ok] { color: var(--success); }
+
+.center-card { text-align: center; display: grid; justify-items: center; gap: var(--space-3); }
+.center-card p { margin: 0; }
+.spinner {
+  inline-size: 32px;
+  block-size: 32px;
+  border: 3px solid var(--accent-soft);
+  border-block-start-color: var(--accent);
+  border-radius: var(--radius-full);
+  animation: spin .8s linear infinite;
+}
+@keyframes spin { to { rotate: 360deg; } }
+
+.account-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; max-width: none; }
+.account-email { font-weight: 700; overflow-wrap: anywhere; }
+.password-box summary { cursor: pointer; color: var(--accent); font-size: 16px; }
+.password-box[open] summary { margin-block-end: var(--space-3); }
+.password-box input[dir="ltr"] { text-align: left; }
