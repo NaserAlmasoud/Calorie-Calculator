@@ -111,11 +111,65 @@ const DB = (() => {
     items: r.items || [],
   });
 
+  /* ---------- بيانات النسخ السابقة في المتصفح ---------- */
+
+  const LEGACY_KEY = 'calorie-calculator-v1';
+
+  /** يقرأ بيانات النسخة السابقة (المكونات والوجبات) ويحوّلها إلى "أكلات" */
+  function readLegacy() {
+    const s = JSON.parse(localStorage.getItem(LEGACY_KEY));
+    if (!s || typeof s !== 'object') return null;
+    return {
+      settings: s.settings,
+      foods: Array.isArray(s.foods) ? s.foods : migrateFoods(s),
+      log: migrateLog(s.log && typeof s.log === 'object' ? s.log : {}),
+    };
+  }
+
+  function migrateFoods(s) {
+    const foods = [];
+    (s.ingredients || []).forEach((i) => foods.push({
+      id: i.id, isPublic: false, name: i.name, qty: i.qty, unit: i.unit, items: [], macros: i.macros,
+    }));
+    (s.meals || []).forEach((m) => foods.push({
+      id: m.id, isPublic: false, name: m.name, qty: 1, unit: 'حصة',
+      items: (m.items || []).map((i) => ({ foodId: i.ingId, name: i.name, unit: i.unit, amount: i.amount, macros: i.macros })),
+      macros: m.macros,
+    }));
+    return foods;
+  }
+
+  function migrateLog(log) {
+    Object.values(log).forEach((entries) => entries.forEach((e) => {
+      if (e.v === 2) return;
+      const servings = e.servings || 1;
+      e.foodId = e.foodId ?? e.mealId ?? null;
+      if (e.items?.length) {
+        e.items = e.items.map((i) => {
+          const base = i.base || { amount: i.amount, macros: i.macros };
+          const amount = round(i.amount * servings);
+          return { foodId: i.foodId ?? i.ingId ?? null, name: i.name, unit: i.unit, amount, base, macros: scaleFromBase(base, amount) };
+        });
+        e.macros = sumItems(e.items);
+      } else {
+        e.items = [];
+        e.unit = e.unit || 'حصة';
+        e.base = e.base || { amount: 1, macros: { ...e.macros } };
+        e.amount = servings * e.base.amount;
+        e.macros = scaleFromBase(e.base, e.amount);
+      }
+      delete e.servings;
+      delete e.mealId;
+      e.v = 2;
+    }));
+    return log;
+  }
+
   /** يرجع {settings, foods, log, isAdmin, email} */
   async function load(defaults) {
     if (!remote) {
       try {
-        const saved = JSON.parse(localStorage.getItem(LOCAL_KEY));
+        const saved = JSON.parse(localStorage.getItem(LOCAL_KEY)) || readLegacy();
         if (saved && Array.isArray(saved.foods)) {
           return {
             settings: {
