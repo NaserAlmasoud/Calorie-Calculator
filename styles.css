@@ -901,4 +901,65 @@ input[inputmode="decimal"] { text-align: right; }
 .temp-actions > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 .tpl-new { display: grid; gap: var(--space-2); padding-block-start: var(--space-3); border-block-start: 1px solid var(--border-hairline); }
 .tpl-new .form-note { margin: 0; font-size: 14px; }
+/* ---------- ملخص آخر 7 أيام ---------- */
+
+.week { margin-block-end: var(--space-4); }
+.week .section-title { margin-block-start: 0; }
+.week-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+  text-align: center;
+}
+.week-stats div { background: var(--bg-sunken); border-radius: var(--radius-md); padding: var(--space-2); }
+.week-stats dt { font-size: 13px; line-height: 18px; color: var(--ink-muted); }
+.week-stats dd { margin: 0; font-weight: 700; font-size: 18px; }
+.week-chart { margin: 0 0 var(--space-4); }
+.week-chart:last-child { margin-block-end: 0; }
+.week-chart figcaption {
+  display: flex;
+  justify-content: space-between;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--tone-ink);
+  margin-block-end: var(--space-2);
+}
+.week-chart figcaption .subtle { font-weight: 400; font-size: 13px; }
+.chart {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: var(--space-2);
+  block-size: 110px;
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--tone-soft);
+}
+.chart-col { display: flex; align-items: flex-end; justify-content: center; block-size: 100%; }
+.chart-bar {
+  inline-size: 100%;
+  max-inline-size: 26px;
+  border-radius: 8px 8px 4px 4px;
+  background: var(--tone);
+}
+.chart-bar.is-over { background: var(--danger); }
+.chart-bar.is-met { background: var(--tone-ink); }
+.chart-goal {
+  position: absolute;
+  inset-inline: var(--space-2);
+  border-block-start: 2px dashed var(--tone-ink);
+  opacity: .6;
+}
+.chart-labels {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: var(--space-2);
+  padding-inline: var(--space-2);
+  margin-block-start: var(--space-1);
+  text-align: center;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
 .picker-group { font-size: 13px; font-weight: 700; color: var(--ink-muted); padding-block: var(--space-1) 0; }

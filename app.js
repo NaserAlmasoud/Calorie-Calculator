@@ -1303,6 +1303,51 @@ function viewFood(id, query) {
 
 /* ---------- التقويم ---------- */
 
+/** رسم أعمدة لآخر 7 أيام لقيمة واحدة (سعرات أو بروتين) مع خط الهدف */
+function weekChart(days, k, goal) {
+  const values = days.map((d) => dayTotals(d)[k]);
+  const max = Math.max(goal * 1.25, ...values) || 1;
+  const { l, u } = MACROS.find((m) => m.k === k);
+  const weekday = new Intl.DateTimeFormat(LOCALE, { weekday: 'short' });
+  const summary = days.map((d, i) => `${weekday.format(parseYmd(d))} ${fmt(values[i], k)}`).join('، ');
+  // السعرات: تجاوز الهدف سيء. البروتين: الوصول للهدف جيد
+  const barClass = (v) => {
+    if (!v) return 'is-empty';
+    if (k === 'kcal') return v > goal ? 'is-over' : '';
+    return v >= goal ? 'is-met' : '';
+  };
+  return `
+    <figure class="week-chart tone-${k}">
+      <figcaption><span>${l}</span><span class="subtle">الهدف ${fmt(goal, k)} ${u}</span></figcaption>
+      <div class="chart" role="img" aria-label="${l} لآخر 7 أيام: ${esc(summary)}">
+        <span class="chart-goal" style="inset-block-end:calc(var(--space-2) + (100% - 2 * var(--space-2)) * ${(goal / max).toFixed(3)})"></span>
+        ${values.map((v) => `
+          <div class="chart-col"><span class="chart-bar ${barClass(v)}" style="block-size:${Math.max(v ? 3 : 0, (v / max) * 100)}%"></span></div>`).join('')}
+      </div>
+      <div class="chart-labels" aria-hidden="true">${days.map((d) => `<span>${weekday.format(parseYmd(d))}</span>`).join('')}</div>
+    </figure>`;
+}
+
+function weekSection() {
+  const g = state.settings.goals;
+  const days = [6, 5, 4, 3, 2, 1, 0].map((i) => addDays(todayStr(), -i));
+  const logged = days.map(dayTotals).filter((t) => t.count);
+  const avg = (k) => (logged.length ? logged.reduce((s, t) => s + t[k], 0) / logged.length : 0);
+  const proteinDays = logged.filter((t) => t.protein >= g.protein).length;
+  return `
+    <section class="card week">
+      <h2 class="section-title">آخر 7 أيام</h2>
+      ${logged.length ? `
+        <dl class="week-stats">
+          <div><dt>متوسط السعرات</dt><dd>${fmt(avg('kcal'), 'kcal')}</dd></div>
+          <div><dt>متوسط البروتين</dt><dd>${fmt(avg('protein'), 'protein')} غ</dd></div>
+          <div><dt>أيام هدف البروتين</dt><dd>${proteinDays} / ${logged.length}</dd></div>
+        </dl>
+        ${weekChart(days, 'kcal', g.kcal)}
+        ${weekChart(days, 'protein', g.protein)}` : '<p class="form-note">سجّل أكلاتك وبيظهر هنا ملخص أسبوعك.</p>'}
+    </section>`;
+}
+
 let calMonth = null; // أول يوم في الشهر المعروض
 
 function viewCalendar() {
@@ -1345,6 +1390,8 @@ function viewCalendar() {
         <p class="streak-figure">${ICONS.flame} <strong>${daysWord(streak.length)}</strong> التزام متتالية</p>
         <p class="form-note">يستمر الالتزام ما دمت تحقق هدف البروتين كاملاً. اليوم الذي يتجاوز هدف السعرات (${state.settings.goals.kcal}) يكسر السلسلة ما لم تعوّضه الأيام الثلاثة التالية، أي أن يبقى متوسطه معها ضمن الهدف.</p>
       </section>
+
+      ${weekSection()}
 
       <section class="card calendar">
         <div class="cal-head">
