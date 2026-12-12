@@ -60,6 +60,16 @@ create table if not exists public.meal_templates (
 
 create index if not exists meal_templates_user_idx on public.meal_templates (user_id);
 
+-- ---------- الوزن: قراءة واحدة لكل يوم ----------
+
+create table if not exists public.weights (
+  user_id    uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  day        date not null,
+  kg         numeric not null check (kg >= 20 and kg <= 400),
+  created_at timestamptz not null default now(),
+  primary key (user_id, day)
+);
+
 -- =========================================================
 --  دوال مساعدة
 -- =========================================================
@@ -142,16 +152,17 @@ alter table public.profiles    enable row level security;
 alter table public.foods       enable row level security;
 alter table public.log_entries enable row level security;
 alter table public.meal_templates enable row level security;
+alter table public.weights     enable row level security;
 
 -- الزوار غير المسجلين لا يصلون لأي شيء
-revoke all on public.profiles, public.foods, public.log_entries, public.meal_templates from anon;
+revoke all on public.profiles, public.foods, public.log_entries, public.meal_templates, public.weights from anon;
 
 -- المستخدم يعدّل أهدافه ومظهره فقط — لا يستطيع منح نفسه صلاحية المشرف
 revoke insert, update on public.profiles from authenticated;
 grant select on public.profiles to authenticated;
 grant insert (id, goals, theme) on public.profiles to authenticated;  -- احتياط لو أُنشئ الحساب قبل تشغيل هذا الملف
 grant update (goals, theme) on public.profiles to authenticated;
-grant select, insert, update, delete on public.foods, public.log_entries, public.meal_templates to authenticated;
+grant select, insert, update, delete on public.foods, public.log_entries, public.meal_templates, public.weights to authenticated;
 
 -- ---------- profiles ----------
 drop policy if exists "profiles: read own" on public.profiles;
@@ -214,6 +225,13 @@ create policy "log: own only" on public.log_entries
 -- ---------- meal_templates ----------
 drop policy if exists "templates: own only" on public.meal_templates;
 create policy "templates: own only" on public.meal_templates
+  for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+
+-- ---------- weights ----------
+drop policy if exists "weights: own only" on public.weights;
+create policy "weights: own only" on public.weights
   for all to authenticated
   using (user_id = (select auth.uid()))
   with check (user_id = (select auth.uid()));

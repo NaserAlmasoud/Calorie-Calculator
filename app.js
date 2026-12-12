@@ -29,6 +29,7 @@ const DEFAULT_STATE = {
   log: {},    // {'YYYY-MM-DD': [{id, v, foodId, name, unit, amount, base, items, macros, planned?}]}
   // قوالب الوجبات: أكلات تُضاف ليوم دفعة واحدة كـ«مخطط لها»
   templates: [], // {id, name, items: [نسخة أكلة مسجّلة بدون id]}
+  weights: {},   // {'YYYY-MM-DD': كغ}
 };
 
 /* ---------- أدوات عامة ---------- */
@@ -420,6 +421,7 @@ const ICONS = {
   check: svg('<path d="m5 12 5 5L20 7"/>', 'icon icon-sm'),
   template: svg('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>', 'icon icon-sm'),
   copy: svg('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>', 'icon icon-sm'),
+  scale: svg('<rect x="3" y="4" width="18" height="16" rx="4"/><path d="M8 10a4 4 0 0 1 8 0"/><path d="m12 10 1.5-2.5"/>'),
   flame: '🔥',
 };
 
@@ -581,6 +583,7 @@ function viewHome() {
   const g = state.settings.goals;
   const t = dayTotals(todayStr());
   const streak = streakDays().length;
+  const lastWeighDay = Object.keys(state.weights).sort().at(-1);
 
   return {
     title: 'حاسبة السعرات',
@@ -609,6 +612,13 @@ function viewHome() {
           <h2>التقويم</h2>
           <p class="tile-figure">
             ${streak ? `<strong>${daysWord(streak)}</strong> التزام متتالية ${ICONS.flame}` : 'ابدأ سلسلة التزامك اليوم'}
+          </p>
+        </a>
+        <a class="card tile tile-wide" href="#/weight">
+          <span class="tile-icon">${ICONS.scale}</span>
+          <h2>الوزن</h2>
+          <p class="tile-figure">
+            ${lastWeighDay ? `<strong>${fmt(state.weights[lastWeighDay])}</strong> كغ · ${esc(dateLabel(lastWeighDay))}` : 'سجّل وزنك وتابع تغيّره'}
           </p>
         </a>
       </div>`,
@@ -1420,6 +1430,126 @@ function viewCalendar() {
   };
 }
 
+/* ---------- الوزن ---------- */
+
+/** خط تغيّر الوزن — في RTL الأقدم يمين والأحدث يسار */
+function weightChart(days) {
+  if (days.length < 2) return '';
+  const W = 320;
+  const H = 140;
+  const P = 12;
+  const vals = days.map((d) => state.weights[d]);
+  let min = Math.min(...vals);
+  let max = Math.max(...vals);
+  if (max - min < 1) { min -= 0.5; max += 0.5; }
+  const t0 = parseYmd(days[0]).getTime();
+  const span = parseYmd(days.at(-1)).getTime() - t0 || 1;
+  const x = (d) => (W - P - ((parseYmd(d).getTime() - t0) / span) * (W - 2 * P)).toFixed(1);
+  const y = (v) => (P + (1 - (v - min) / (max - min)) * (H - 2 * P)).toFixed(1);
+  const label = `الوزن من ${fmt(vals[0])} إلى ${fmt(vals.at(-1))} كغ، بين ${dateLabel(days[0])} و${dateLabel(days.at(-1))}`;
+  return `
+    <figure class="weight-chart">
+      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">
+        <polyline points="${days.map((d) => `${x(d)},${y(state.weights[d])}`).join(' ')}"/>
+        ${days.map((d) => `<circle cx="${x(d)}" cy="${y(state.weights[d])}" r="3.5"/>`).join('')}
+      </svg>
+      <figcaption aria-hidden="true">
+        <span>${esc(dateLabel(days[0]))}</span>
+        <span>أعلى ${fmt(Math.max(...vals))} · أقل ${fmt(Math.min(...vals))}</span>
+        <span>${esc(dateLabel(days.at(-1)))}</span>
+      </figcaption>
+    </figure>`;
+}
+
+function viewWeight() {
+  const days = Object.keys(state.weights).sort();
+  const lastDay = days.at(-1);
+  const latest = lastDay ? state.weights[lastDay] : null;
+  /** الفرق بين آخر قراءة وآخر قراءة قبلها بـ n يوم أو أكثر */
+  const diffSince = (n) => {
+    const ref = days.filter((d) => d <= addDays(lastDay, -n)).at(-1);
+    return ref ? latest - state.weights[ref] : null;
+  };
+  const diffText = (v) => {
+    if (v == null) return '—';
+    const r = round(v);
+    return r > 0 ? `+${r}` : r < 0 ? `−${-r}` : '0';
+  };
+  const recent = days.filter((d) => d >= addDays(todayStr(), -90));
+  const chartDays = recent.length >= 2 ? recent : days.slice(-30);
+
+  return {
+    title: 'الوزن',
+    html: `
+      ${topBar('الوزن')}
+
+      <form class="card form" data-weight novalidate>
+        <div class="weight-row">
+          <label class="field">
+            <span class="field-label">الوزن <small>(كغ)</small></span>
+            <input name="kg" type="text" inputmode="decimal" autocomplete="off" placeholder="${latest != null ? fmt(latest) : '70'}">
+          </label>
+          <label class="field">
+            <span class="field-label">التاريخ</span>
+            <input name="day" type="date" value="${todayStr()}" max="${todayStr()}">
+          </label>
+        </div>
+        <div class="form-actions"><button class="btn btn-primary" type="submit">تسجيل الوزن</button></div>
+      </form>
+
+      ${latest != null ? `
+        <section class="card weight-summary">
+          <p class="weight-figure"><strong>${fmt(latest)}</strong> كغ <span class="subtle">· ${esc(dateLabel(lastDay))}</span></p>
+          <dl class="week-stats">
+            <div><dt>آخر 7 أيام</dt><dd dir="ltr">${diffText(diffSince(7))}</dd></div>
+            <div><dt>آخر 30 يوم</dt><dd dir="ltr">${diffText(diffSince(30))}</dd></div>
+            <div><dt>منذ البداية</dt><dd dir="ltr">${diffText(latest - state.weights[days[0]])}</dd></div>
+          </dl>
+          ${weightChart(chartDays)}
+        </section>
+
+        <h2 class="section-title">السجل</h2>
+        <ul class="saved-list">
+          ${[...days].reverse().slice(0, 30).map((d) => `
+            <li class="saved-item">
+              <div><strong>${fmt(state.weights[d])} كغ</strong> <span class="subtle">${esc(dateLabel(d))}</span></div>
+              <button class="icon-btn icon-btn-sm danger" data-del-weight="${d}" aria-label="حذف وزن ${esc(dateLabel(d))}">${ICONS.trash}</button>
+            </li>`).join('')}
+        </ul>` : '<p class="subtle center">سجّل وزنك أول مرة وبيظهر هنا تغيّره مع الأيام.</p>'}`,
+
+    bind(root) {
+      const form = $('[data-weight]', root);
+      form.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const kg = readNum(form.elements.kg);
+        const day = form.elements.day.value;
+        if (kg == null || isNaN(kg) || kg < 20 || kg > 400) { toast('أدخل وزناً صحيحاً بالكيلوغرام'); form.elements.kg.focus(); return; }
+        if (!isValidYmd(day) || day > todayStr()) { toast('اختر تاريخاً صحيحاً'); return; }
+        state.weights[day] = round(kg);
+        render();
+        toast(`سُجّل ${fmt(kg)} كغ`);
+        persist(DB.saveWeight(day, state.weights[day]));
+      });
+
+      $$('[data-del-weight]', root).forEach((btn) => btn.addEventListener('click', () => {
+        const day = btn.dataset.delWeight;
+        const kg = state.weights[day];
+        delete state.weights[day];
+        render();
+        persist(DB.deleteWeight(day));
+        toast('حُذفت القراءة', {
+          label: 'تراجع',
+          onClick: () => {
+            state.weights[day] = kg;
+            render();
+            persist(DB.saveWeight(day, kg));
+          },
+        });
+      }));
+    },
+  };
+}
+
 /* ---------- الإعدادات ---------- */
 
 function viewSettings() {
@@ -1521,7 +1651,7 @@ function viewSettings() {
       });
 
       $('[data-export]', root).addEventListener('click', () => {
-        const own = { settings: state.settings, foods: state.foods.filter(canEdit), log: state.log, templates: state.templates };
+        const own = { settings: state.settings, foods: state.foods.filter(canEdit), log: state.log, templates: state.templates, weights: state.weights };
         const blob = new Blob([JSON.stringify(own, null, 2)], { type: 'application/json' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
@@ -1543,6 +1673,7 @@ function viewSettings() {
           state.foods = data.foods;
           state.log = data.log || {};
           state.templates = Array.isArray(data.templates) ? data.templates : [];
+          state.weights = data.weights && typeof data.weights === 'object' ? data.weights : {};
           await persist(DB.replaceAll());
           applyTheme();
           render();
@@ -1560,6 +1691,7 @@ function viewSettings() {
         state.foods = state.foods.filter((f) => f.isPublic);
         state.log = {};
         state.templates = [];
+        state.weights = {};
         state.settings = clone(DEFAULT_STATE.settings);
         applyTheme();
         render();
@@ -1831,6 +1963,7 @@ function render() {
         break;
       case 'food':      view = viewFood(parts[1], query); break;
       case 'calendar':  view = viewCalendar(); break;
+      case 'weight':    view = viewWeight(); break;
       case 'settings':  view = viewSettings(); break;
       case 'reset':     view = DB.remote ? viewReset() : viewHome(); break;
       default:          view = viewHome();

@@ -21,6 +21,9 @@ body {
   white-space: nowrap;
 }
 
+/* theme.css يفرض rtl على كل عنصر عربي — هذا يعيد احترام dir="ltr" */
+[dir="ltr"] { direction: ltr; }
+
 .subtle { color: var(--ink-muted); }
 .center { text-align: center; margin-inline: auto; }
 .num { font-variant-numeric: tabular-nums; }
@@ -961,5 +964,19 @@ input[inputmode="decimal"] { text-align: right; }
   font-size: 11px;
   color: var(--ink-muted);
 }
+
+/* ---------- الوزن ---------- */
+
+.tile-wide { grid-column: 1 / -1; min-block-size: 0; }
+.weight-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+.weight-row input[type="date"] { text-align: right; }
+.weight-summary { margin-block-start: var(--space-4); }
+.weight-figure { margin: 0 0 var(--space-3); font-size: 18px; }
+.weight-figure strong { font-size: 40px; line-height: 48px; }
+.weight-chart { margin: 0; }
+.weight-chart svg { display: block; inline-size: 100%; block-size: auto; background: var(--accent-soft); border-radius: var(--radius-md); }
+.weight-chart polyline { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.weight-chart circle { fill: var(--accent); }
+.weight-chart figcaption { display: flex; justify-content: space-between; gap: var(--space-2); margin-block-start: var(--space-1); font-size: 12px; color: var(--ink-muted); }
 
 .picker-group { font-size: 13px; font-weight: 700; color: var(--ink-muted); padding-block: var(--space-1) 0; }
