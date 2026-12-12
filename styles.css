@@ -711,3 +711,157 @@ input[inputmode="decimal"] { text-align: right; }
 .password-box summary { cursor: pointer; color: var(--accent); font-size: 16px; }
 .password-box[open] summary { margin-block-end: var(--space-3); }
 .password-box input[dir="ltr"] { text-align: left; }
+
+/* =========================================================
+   النمط الناعم — ألوان فاتحة وبطاقات دائرية.
+   يغيّر ألوان theme.css فقط، والخطوط تبقى كما هي.
+   ========================================================= */
+
+:root {
+  --bg: #faf7ff;
+  --bg-raised: #ffffff;
+  --bg-sunken: #f3effc;
+  --bg-selection: #e4dcfb;
+  --ink: #1e1b2e;
+  --ink-muted: #5f5a73;
+  --ink-faint: #6e6987;
+  --accent: #7c3aed;
+  --accent-hover: #6d28d9;
+  --on-accent: #ffffff;
+  --accent-soft: #ede9fe;
+  --border-hairline: #ebe5f7;
+  --border-strong: #8f84b8;
+  --success: #166534;
+  --warning: #92400e;
+  --danger: #b91c1c;
+  --shadow-soft: 0 2px 12px rgb(76 29 149 / .07);
+  --shadow-float: 0 10px 30px rgb(76 29 149 / .16);
+  --radius-md: 14px;
+  --radius-lg: 24px;
+
+  --c-protein: #ef4444;
+  --c-carb: #22c55e;
+  --c-fat: #eab308;
+  --c-kcal: #3b82f6;
+  --c-protein-ink: #991b1b;
+  --c-carb-ink: #166534;
+  --c-fat-ink: #854d0e;
+  --c-kcal-ink: #1e3a8a;
+  --tint-protein: #fee2e2;
+  --tint-carb: #dcfce7;
+  --tint-fat: #fef3c7;
+  --tint-kcal: #dbeafe;
+  --tint-track: #ffffff;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #16131f;
+  --bg-raised: #221d33;
+  --bg-sunken: #1b1729;
+  --bg-selection: #3a3060;
+  --ink: #f3f0fb;
+  --ink-muted: #bcb5d6;
+  --ink-faint: #9a93b8;
+  --accent: #b69cff;
+  --accent-hover: #cbb8ff;
+  --on-accent: #1e1b2e;
+  --accent-soft: #2f2650;
+  --border-hairline: #342d4d;
+  --border-strong: #6f6597;
+  --success: #86efac;
+  --warning: #fcd34d;
+  --danger: #fca5a5;
+  --shadow-soft: 0 2px 12px rgb(0 0 0 / .35);
+  --shadow-float: 0 10px 30px rgb(0 0 0 / .5);
+
+  --c-protein: #f87171;
+  --c-carb: #4ade80;
+  --c-fat: #facc15;
+  --c-kcal: #60a5fa;
+  --c-protein-ink: #fca5a5;
+  --c-carb-ink: #86efac;
+  --c-fat-ink: #fcd34d;
+  --c-kcal-ink: #93c5fd;
+  --tint-protein: #3b1d24;
+  --tint-carb: #15302a;
+  --tint-fat: #352c14;
+  --tint-kcal: #1a2a4a;
+  --tint-track: rgb(255 255 255 / .12);
+}}
+:root[data-theme="dark"] {
+  --bg: #16131f;
+  --bg-raised: #221d33;
+  --bg-sunken: #1b1729;
+  --bg-selection: #3a3060;
+  --ink: #f3f0fb;
+  --ink-muted: #bcb5d6;
+  --ink-faint: #9a93b8;
+  --accent: #b69cff;
+  --accent-hover: #cbb8ff;
+  --on-accent: #1e1b2e;
+  --accent-soft: #2f2650;
+  --border-hairline: #342d4d;
+  --border-strong: #6f6597;
+  --success: #86efac;
+  --warning: #fcd34d;
+  --danger: #fca5a5;
+  --shadow-soft: 0 2px 12px rgb(0 0 0 / .35);
+  --shadow-float: 0 10px 30px rgb(0 0 0 / .5);
+
+  --c-protein: #f87171;
+  --c-carb: #4ade80;
+  --c-fat: #facc15;
+  --c-kcal: #60a5fa;
+  --c-protein-ink: #fca5a5;
+  --c-carb-ink: #86efac;
+  --c-fat-ink: #fcd34d;
+  --c-kcal-ink: #93c5fd;
+  --tint-protein: #3b1d24;
+  --tint-carb: #15302a;
+  --tint-fat: #352c14;
+  --tint-kcal: #1a2a4a;
+  --tint-track: rgb(255 255 255 / .12);
+}
+
+.tone-protein { --tone-soft: var(--tint-protein); }
+.tone-carb    { --tone-soft: var(--tint-carb); }
+.tone-fat     { --tone-soft: var(--tint-fat); }
+.tone-kcal    { --tone-soft: var(--tint-kcal); }
+
+/* البطاقات: بلا حدود، بظل خفيف */
+.card { border: 0; box-shadow: var(--shadow-soft); }
+.tile:hover { border-color: transparent; box-shadow: var(--shadow-float); }
+.saved-item { border: 0; box-shadow: var(--shadow-soft); }
+.entry-item, .ing-row, .picker-item, .check { border-color: transparent; }
+.picker-item:hover { border-color: transparent; }
+
+/* الأزرار */
+.icon-btn { border: 0; border-radius: 16px; background: var(--accent-soft); }
+.icon-btn:hover { background: var(--bg-selection); }
+.action-btn { border-radius: 22px; box-shadow: var(--shadow-soft); }
+.fab { border-radius: 20px; }
+.unit-picker span,
+.segmented span { border-radius: var(--radius-full); border-color: transparent; background: var(--accent-soft); }
+.chip { background: var(--bg-sunken); }
+
+/* أشرطة التقدم */
+.bar { border: 0; background: var(--bg-sunken); }
+.bar-big { block-size: 14px; }
+
+/* ملخص السعرات: بطاقة زرقاء فاتحة */
+.summary { background: var(--tint-kcal); color: var(--c-kcal-ink); }
+.summary .summary-figure,
+.summary .summary-note { color: var(--c-kcal-ink); }
+.summary .summary-figure strong { color: var(--c-kcal-ink); }
+.summary .is-over-text { color: var(--danger); }
+.summary .bar { background: var(--tint-track); }
+
+/* الماكروز: كل واحد ببطاقة بلونه */
+.macro-bar { border: 0; border-radius: 22px; padding: var(--space-4) var(--space-3); }
+.macro-bar[class*="tone-"] { border-block-start: 0; background: var(--tone-soft); }
+.macro-bar[class*="tone-"] .macro-bar-head,
+.macro-bar[class*="tone-"] .macro-bar-head .num { color: var(--tone-ink); }
+.macro-bar[class*="tone-"] .macro-bar-head .num.is-over-text { color: var(--danger); }
+.macro-bar .bar { background: var(--tint-track); }
+
+/* التقويم */
+.cal-grid { border: 0; border-radius: var(--radius-lg); }
