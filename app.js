@@ -346,6 +346,19 @@ function addSnapshotToDay(date, snap, { planned = false } = {}) {
   return entry;
 }
 
+/** كم مرة سُجّلت كل أكلة محفوظة في آخر 60 يوماً (للأكثر استخداماً) */
+function foodUsage() {
+  const from = addDays(todayStr(), -60);
+  const counts = new Map();
+  Object.entries(state.log).forEach(([day, list]) => {
+    if (day < from) return;
+    list.forEach((e) => {
+      if (e.foodId && !e.planned) counts.set(e.foodId, (counts.get(e.foodId) || 0) + 1);
+    });
+  });
+  return counts;
+}
+
 /** يؤكد أن أكلة مخطط لها أُكلت */
 function confirmEaten(date, entry) {
   delete entry.planned;
@@ -613,6 +626,7 @@ function viewToday(date) {
   const planned = entries.filter((e) => e.planned);
   const p = plannedTotals(date);
   const remaining = g.kcal - t.kcal;
+  const prevEaten = (state.log[addDays(date, -1)] || []).filter((e) => !e.planned);
 
   const entryCard = (e) => `
     <article class="card entry ${e.planned ? 'is-planned' : ''}" data-id="${e.id}">
@@ -709,6 +723,10 @@ function viewToday(date) {
         <div class="temp-actions">
           <a class="btn btn-secondary" href="#/food?date=${date}&temp=quick">${ICONS.plus} أكلة لليوم فقط</a>
           <a class="btn btn-secondary" href="#/food?date=${date}&temp=combine">${ICONS.plus} تجميع أكلات</a>
+          ${prevEaten.length ? `
+            <button class="btn btn-secondary" type="button" data-copy-prev>
+              ${ICONS.copy} كرر ${isToday ? 'أمس' : 'اليوم السابق'} (${prevEaten.length})
+            </button>` : ''}
           <button class="btn btn-secondary" type="button" data-open-templates>${ICONS.template} قوالب الوجبات</button>
         </div>
         <p class="form-note center">«لليوم فقط» و«التجميع» تُسجَّل في هذا اليوم بدون ما تنحفظ في أكلاتك.</p>
@@ -780,6 +798,13 @@ function viewToday(date) {
         toast(`سُجّلت ${planned.length} أكلات`);
       });
 
+      // تكرار أكلات اليوم السابق — تُضاف كمخطط لها وتُؤكَّد واحدة واحدة
+      $('[data-copy-prev]', root)?.addEventListener('click', () => {
+        prevEaten.forEach((e) => addSnapshotToDay(date, entrySnapshot(e), { planned: true }));
+        render();
+        toast(`أُضيفت ${prevEaten.length} أكلات كمخطط لها — أكّد اللي تاكله`);
+      });
+
       // قوالب الوجبات
       const tplDlg = $('#templates', root);
       const tplList = $('[data-tpl-list]', tplDlg);
@@ -828,16 +853,31 @@ function viewToday(date) {
       const dlg = $('#picker', root);
       const list = $('[data-list]', dlg);
       const search = $('[data-search]', dlg);
+      const pickerItem = (f, uses = 0) => `
+        <li><button class="picker-item" data-food="${f.id}">
+          <strong>${esc(f.name)} <span class="subtle">${fmt(f.qty)} ${esc(f.unit)}</span> ${publicBadge(f)}</strong>
+          <span class="inline-macros">${macroInline(f.macros)}${uses ? `<span>· ${uses} مرات</span>` : ''}</span>
+        </button></li>`;
       const fill = () => {
         const q = search.value.trim();
         const foods = state.foods.filter((f) => !q || f.name.includes(q)).sort(byName);
-        list.innerHTML = foods.length
-          ? foods.map((f) => `
-              <li><button class="picker-item" data-food="${f.id}">
-                <strong>${esc(f.name)} <span class="subtle">${fmt(f.qty)} ${esc(f.unit)}</span> ${publicBadge(f)}</strong>
-                <span class="inline-macros">${macroInline(f.macros)}</span>
-              </button></li>`).join('')
-          : `<li class="subtle">${state.foods.length ? 'لا توجد نتائج' : 'لا توجد أكلات محفوظة بعد.'}</li>`;
+        if (!foods.length) {
+          list.innerHTML = `<li class="subtle">${state.foods.length ? 'لا توجد نتائج' : 'لا توجد أكلات محفوظة بعد.'}</li>`;
+          return;
+        }
+        // بدون بحث: الأكثر استخداماً أولاً
+        const usage = foodUsage();
+        const top = q ? [] : foods
+          .filter((f) => usage.get(f.id) >= 2)
+          .sort((a, b) => usage.get(b.id) - usage.get(a.id))
+          .slice(0, 5);
+        const topIds = new Set(top.map((f) => f.id));
+        list.innerHTML = top.length
+          ? `<li class="picker-group">الأكثر استخداماً</li>
+             ${top.map((f) => pickerItem(f, usage.get(f.id))).join('')}
+             <li class="picker-group">كل الأكلات</li>
+             ${foods.filter((f) => !topIds.has(f.id)).map((f) => pickerItem(f)).join('')}`
+          : foods.map((f) => pickerItem(f)).join('');
       };
       $('[data-open-picker]', root).addEventListener('click', () => {
         search.value = '';
