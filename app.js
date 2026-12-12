@@ -461,13 +461,68 @@ function wireSolver(form, hintEl) {
 }
 
 let toastTimer;
-function toast(msg) {
+/** تنبيه قصير. action = {label, onClick} يضيف زراً (مثل «تراجع») ويطيل مدة الظهور */
+function toast(msg, action = null) {
   const el = $('#toast');
-  el.textContent = msg;
+  el.replaceChildren(Object.assign(document.createElement('span'), { textContent: msg }));
+  if (action) {
+    const btn = Object.assign(document.createElement('button'), {
+      type: 'button', className: 'toast-action', textContent: action.label,
+    });
+    btn.addEventListener('click', () => {
+      clearTimeout(toastTimer);
+      el.hidden = true;
+      action.onClick();
+    });
+    el.append(btn);
+  }
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, 2600);
+  toastTimer = setTimeout(() => { el.hidden = true; }, action ? UNDO_MS : 2600);
 }
+
+/* ---------- الحذف مع إمكانية التراجع ---------- */
+
+const UNDO_MS = 5000;
+const pendingDeletes = new Map(); // entryId → {timer, run}
+
+/** يحذف أكلة مسجّلة من الواجهة فوراً، ويؤجّل حذفها من قاعدة البيانات حتى تنتهي مهلة التراجع */
+function deleteEntryWithUndo(date, entry) {
+  const list = state.log[date] || [];
+  const idx = list.indexOf(entry);
+  if (idx < 0) return;
+  list.splice(idx, 1);
+  if (!list.length) delete state.log[date];
+  render();
+
+  const run = () => {
+    pendingDeletes.delete(entry.id);
+    persist(DB.deleteEntry(entry.id));
+  };
+  pendingDeletes.set(entry.id, { timer: setTimeout(run, UNDO_MS), run });
+
+  toast(`حُذفت ${entry.name}`, {
+    label: 'تراجع',
+    onClick: () => {
+      const p = pendingDeletes.get(entry.id);
+      if (!p) return;
+      clearTimeout(p.timer);
+      pendingDeletes.delete(entry.id);
+      const day = (state.log[date] ||= []);
+      day.splice(Math.min(idx, day.length), 0, entry);
+      render();
+      persist(DB.saveEntry(date, entry, false));
+    },
+  });
+}
+
+/** ينفّذ الحذف المؤجّل فوراً (عند إخفاء الصفحة أو إغلاقها) */
+function flushDeletes() {
+  [...pendingDeletes.values()].forEach((p) => { clearTimeout(p.timer); p.run(); });
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') flushDeletes();
+});
 
 function applyTheme() {
   const t = state.settings.theme;
@@ -628,13 +683,7 @@ function viewToday(date) {
           render();
           persist(DB.saveEntry(date, entry, false));
         });
-        $('[data-remove]', card).addEventListener('click', () => {
-          state.log[date] = entries.filter((e) => e.id !== entry.id);
-          if (!state.log[date].length) delete state.log[date];
-          render();
-          toast('تم الحذف');
-          persist(DB.deleteEntry(entry.id));
-        });
+        $('[data-remove]', card).addEventListener('click', () => deleteEntryWithUndo(date, entry));
         $('[data-save-food]', card)?.addEventListener('click', () => {
           const food = saveEntryAsFood(date, entry);
           render();

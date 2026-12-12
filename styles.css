@@ -628,6 +628,19 @@ input[inputmode="decimal"] { text-align: right; }
   font-size: 16px;
 }
 .toast[hidden] { display: none; }
+.toast:not([hidden]) { display: flex; align-items: center; justify-content: center; gap: var(--space-4); }
+.toast-action {
+  border: 0;
+  border-radius: var(--radius-full);
+  padding: var(--space-1) var(--space-4);
+  min-block-size: 36px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.toast-action:hover { background: var(--bg-selection); }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
