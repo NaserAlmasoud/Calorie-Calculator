@@ -25,7 +25,10 @@ const DEFAULT_STATE = {
   // isPublic: أكلة عامة يضيفها المشرف ويشوفها الجميع
   foods: [],  // {id, ownerId, isPublic, name, qty, unit, items: [{foodId, name, unit, amount, macros}], macros}
   // foodId = null للأكلات المسجّلة لليوم فقط (غير محفوظة)
-  log: {},    // {'YYYY-MM-DD': [{id, v, foodId, name, unit, amount, base, items, macros}]}
+  // planned: true = أكلة مخطط لها (من قالب) لم يؤكد المستخدم أنه أكلها — لا تُحسب في المجموع
+  log: {},    // {'YYYY-MM-DD': [{id, v, foodId, name, unit, amount, base, items, macros, planned?}]}
+  // قوالب الوجبات: أكلات تُضاف ليوم دفعة واحدة كـ«مخطط لها»
+  templates: [], // {id, name, items: [نسخة أكلة مسجّلة بدون id]}
 };
 
 /* ---------- أدوات عامة ---------- */
@@ -208,15 +211,16 @@ function solveMissing(v) {
   return { ok: true, values: out, solved: k };
 }
 
-function dayTotals(date) {
-  const entries = state.log[date] || [];
-  const totals = entries.reduce(
-    (t, e) => addMacros(t, e.macros),
-    emptyMacros(),
-  );
+function sumEntries(entries) {
+  const totals = entries.reduce((t, e) => addMacros(t, e.macros), emptyMacros());
   totals.count = entries.length;
   return totals;
 }
+
+/** مجموع ما أُكل فعلاً — الأكلات المخطط لها لا تدخل في الأهداف ولا في الالتزام */
+const dayTotals = (date) => sumEntries((state.log[date] || []).filter((e) => !e.planned));
+
+const plannedTotals = (date) => sumEntries((state.log[date] || []).filter((e) => e.planned));
 
 /** علامة اليوم في التقويم: ✓ ضمن الهدف، ✗ تجاوز، − لا يوجد تسجيل */
 function dayMark(date) {
@@ -327,6 +331,27 @@ function addFoodToDay(date, food) {
   return entry;
 }
 
+/** نسخة أكلة مسجّلة بدون معرّفها وحالتها — تصلح لقالب أو لنسخها ليوم آخر */
+function entrySnapshot(entry) {
+  const { id, planned, ...rest } = entry;
+  return clone(rest);
+}
+
+/** يضيف نسخة أكلة ليوم، كـ«مخطط لها» أو كأكلة مأكولة */
+function addSnapshotToDay(date, snap, { planned = false } = {}) {
+  const entry = { ...clone(snap), id: uid() };
+  if (planned) entry.planned = true;
+  (state.log[date] ||= []).push(entry);
+  persist(DB.saveEntry(date, entry, true));
+  return entry;
+}
+
+/** يؤكد أن أكلة مخطط لها أُكلت */
+function confirmEaten(date, entry) {
+  delete entry.planned;
+  return persist(DB.saveEntry(date, entry, false));
+}
+
 /** يحفظ أكلة مسجّلة لليوم فقط في الأكلات المحفوظة */
 function saveEntryAsFood(date, entry) {
   const food = {
@@ -379,6 +404,9 @@ const ICONS = {
   trash: svg('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>', 'icon icon-sm'),
   edit: svg('<path d="M4 20h4L19 9l-4-4L4 16v4z"/>', 'icon icon-sm'),
   close: svg('<path d="M6 6l12 12M18 6 6 18"/>', 'icon icon-sm'),
+  check: svg('<path d="m5 12 5 5L20 7"/>', 'icon icon-sm'),
+  template: svg('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>', 'icon icon-sm'),
+  copy: svg('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>', 'icon icon-sm'),
   flame: '🔥',
 };
 
@@ -581,10 +609,13 @@ function viewToday(date) {
   const g = state.settings.goals;
   const t = dayTotals(date);
   const entries = state.log[date] || [];
+  const eaten = entries.filter((e) => !e.planned);
+  const planned = entries.filter((e) => e.planned);
+  const p = plannedTotals(date);
   const remaining = g.kcal - t.kcal;
 
-  const entriesHtml = entries.map((e) => `
-    <article class="card entry" data-id="${e.id}">
+  const entryCard = (e) => `
+    <article class="card entry ${e.planned ? 'is-planned' : ''}" data-id="${e.id}">
       <div class="entry-head">
         <h3>${esc(e.name)}${e.foodId ? '' : ' <span class="tag tag-pill tag-temp">لليوم فقط</span>'}</h3>
         ${e.items.length ? '' : `
@@ -609,8 +640,26 @@ function viewToday(date) {
             </li>`).join('')}
         </ul>` : ''}
       ${macroRow(e.macros)}
-      ${e.foodId ? '' : `<button class="btn btn-ghost btn-sm" data-save-food>${ICONS.plus} حفظ في أكلاتي</button>`}
-    </article>`).join('');
+      <div class="entry-actions">
+        ${e.planned ? `<button class="btn btn-primary btn-sm" data-eat>${ICONS.check} أكلتها</button>` : ''}
+        ${e.foodId ? '' : `<button class="btn btn-ghost btn-sm" data-save-food>${ICONS.plus} حفظ في أكلاتي</button>`}
+      </div>
+    </article>`;
+
+  const templateItem = (tpl) => {
+    const kcal = sumEntries(tpl.items).kcal;
+    return `
+      <li class="saved-item">
+        <div>
+          <strong>${esc(tpl.name)}</strong>
+          <div class="inline-macros"><span>${tpl.items.length} أكلات</span><span>${fmt(kcal, 'kcal')} سعرة</span></div>
+        </div>
+        <div class="saved-actions">
+          <button class="btn btn-primary btn-sm" data-apply="${tpl.id}">إضافة</button>
+          <button class="icon-btn icon-btn-sm danger" data-del-tpl="${tpl.id}" aria-label="حذف القالب ${esc(tpl.name)}">${ICONS.trash}</button>
+        </div>
+      </li>`;
+  };
 
   return {
     title: isToday ? 'اليوم' : dateLabel(date),
@@ -630,6 +679,7 @@ function viewToday(date) {
         <p class="summary-note ${remaining < 0 ? 'is-over-text' : ''}">
           ${remaining >= 0 ? `متبقٍ ${fmt(remaining, 'kcal')} سعرة` : `تجاوزت الهدف بـ ${fmt(-remaining, 'kcal')} سعرة`}
         </p>
+        ${p.count ? `<p class="summary-planned">+ ${fmt(p.kcal, 'kcal')} سعرة مخطط لها لم تؤكدها بعد</p>` : ''}
       </section>
 
       <section class="macro-bars" aria-label="الماكروز">
@@ -642,16 +692,44 @@ function viewToday(date) {
 
       <h2 class="section-title">الأكلات</h2>
       <div class="entries">
-        ${entriesHtml || '<p class="subtle">لم تُسجَّل أي أكلة بعد.</p>'}
+        ${eaten.map(entryCard).join('') || `<p class="subtle">${planned.length ? 'لم تؤكد أي أكلة بعد.' : 'لم تُسجَّل أي أكلة بعد.'}</p>`}
+      </div>
+
+      ${planned.length ? `
+        <div class="section-head">
+          <h2 class="section-title">مخطط لها <small class="subtle">(${planned.length})</small></h2>
+          <button class="btn btn-secondary btn-sm" data-eat-all>${ICONS.check} أكلتها كلها</button>
+        </div>
+        <div class="entries">${planned.map(entryCard).join('')}</div>` : ''}
+
+      <div class="entries add-zone">
         <button class="add-card" data-open-picker>
           ${ICONS.plus}<span>إضافة أكلة لهذا اليوم</span>
         </button>
         <div class="temp-actions">
           <a class="btn btn-secondary" href="#/food?date=${date}&temp=quick">${ICONS.plus} أكلة لليوم فقط</a>
           <a class="btn btn-secondary" href="#/food?date=${date}&temp=combine">${ICONS.plus} تجميع أكلات</a>
+          <button class="btn btn-secondary" type="button" data-open-templates>${ICONS.template} قوالب الوجبات</button>
         </div>
         <p class="form-note center">«لليوم فقط» و«التجميع» تُسجَّل في هذا اليوم بدون ما تنحفظ في أكلاتك.</p>
       </div>
+
+      <dialog class="picker float" id="templates" aria-label="قوالب الوجبات">
+        <div class="picker-head">
+          <h2>قوالب الوجبات</h2>
+          <button class="icon-btn icon-btn-sm" data-close aria-label="إغلاق">${ICONS.close}</button>
+        </div>
+        <p class="form-note">القالب يضيف أكلاته لهذا اليوم كـ«مخطط لها»، وتأكد كل أكلة لما تاكلها.</p>
+        <ul class="picker-list" data-tpl-list></ul>
+        <form class="tpl-new" data-tpl-form novalidate>
+          <label class="field">
+            <span class="field-label">حفظ أكلات هذا اليوم كقالب</span>
+            <input name="tplName" type="text" maxlength="80" placeholder="مثال: يوم دوام" ${entries.length ? '' : 'disabled'}>
+          </label>
+          <button class="btn btn-secondary" type="submit" ${entries.length ? '' : 'disabled'}>حفظ القالب</button>
+          ${entries.length ? '' : '<p class="form-note">سجّل أكلات في هذا اليوم أولاً عشان تحفظها كقالب.</p>'}
+        </form>
+      </dialog>
 
       <dialog class="picker float" id="picker" aria-label="اختر أكلة">
         <div class="picker-head">
@@ -689,6 +767,61 @@ function viewToday(date) {
           render();
           toast(`حُفظت ${food.name} في أكلاتك`);
         });
+        $('[data-eat]', card)?.addEventListener('click', () => {
+          confirmEaten(date, entry);
+          render();
+          toast(`سُجّلت ${entry.name}`);
+        });
+      });
+
+      $('[data-eat-all]', root)?.addEventListener('click', () => {
+        planned.forEach((e) => confirmEaten(date, e));
+        render();
+        toast(`سُجّلت ${planned.length} أكلات`);
+      });
+
+      // قوالب الوجبات
+      const tplDlg = $('#templates', root);
+      const tplList = $('[data-tpl-list]', tplDlg);
+      const tplForm = $('[data-tpl-form]', tplDlg);
+      const fillTemplates = () => {
+        tplList.innerHTML = state.templates.length
+          ? [...state.templates].sort(byName).map(templateItem).join('')
+          : '<li class="subtle">لا توجد قوالب بعد.</li>';
+      };
+      $('[data-open-templates]', root).addEventListener('click', () => {
+        fillTemplates();
+        tplDlg.showModal();
+      });
+      $('[data-close]', tplDlg).addEventListener('click', () => tplDlg.close());
+      tplDlg.addEventListener('click', (ev) => { if (ev.target === tplDlg) tplDlg.close(); });
+      tplList.addEventListener('click', (ev) => {
+        const apply = ev.target.closest('[data-apply]');
+        const del = ev.target.closest('[data-del-tpl]');
+        if (apply) {
+          const tpl = state.templates.find((x) => x.id === apply.dataset.apply);
+          tpl.items.forEach((snap) => addSnapshotToDay(date, snap, { planned: true }));
+          tplDlg.close();
+          render();
+          toast(`أُضيف قالب «${tpl.name}» — أكّد كل أكلة لما تاكلها`);
+        } else if (del) {
+          const tpl = state.templates.find((x) => x.id === del.dataset.delTpl);
+          if (!confirm(`حذف قالب «${tpl.name}»؟ الأيام اللي أُضيف لها ما تتأثر.`)) return;
+          state.templates = state.templates.filter((x) => x.id !== tpl.id);
+          fillTemplates();
+          persist(DB.deleteTemplate(tpl.id));
+        }
+      });
+      tplForm.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const name = tplForm.elements.tplName.value.trim();
+        if (!name) { toast('اكتب اسم القالب'); tplForm.elements.tplName.focus(); return; }
+        const tpl = { id: uid(), name, items: entries.map(entrySnapshot) };
+        state.templates.push(tpl);
+        tplForm.reset();
+        fillTemplates();
+        toast(`حُفظ قالب «${name}»`);
+        persist(DB.saveTemplate(tpl));
       });
 
       // نافذة اختيار الأكلة
@@ -1301,7 +1434,7 @@ function viewSettings() {
       });
 
       $('[data-export]', root).addEventListener('click', () => {
-        const own = { settings: state.settings, foods: state.foods.filter(canEdit), log: state.log };
+        const own = { settings: state.settings, foods: state.foods.filter(canEdit), log: state.log, templates: state.templates };
         const blob = new Blob([JSON.stringify(own, null, 2)], { type: 'application/json' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
@@ -1322,6 +1455,7 @@ function viewSettings() {
           state.settings = { goals: { ...DEFAULT_STATE.settings.goals, ...data.settings.goals }, theme: data.settings.theme || 'system' };
           state.foods = data.foods;
           state.log = data.log || {};
+          state.templates = Array.isArray(data.templates) ? data.templates : [];
           await persist(DB.replaceAll());
           applyTheme();
           render();
@@ -1338,6 +1472,7 @@ function viewSettings() {
         if (!confirm(`سيتم حذف ${what} نهائياً. هل أنت متأكد؟`)) return;
         state.foods = state.foods.filter((f) => f.isPublic);
         state.log = {};
+        state.templates = [];
         state.settings = clone(DEFAULT_STATE.settings);
         applyTheme();
         render();

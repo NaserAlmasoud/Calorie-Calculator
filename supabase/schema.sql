@@ -47,6 +47,19 @@ create table if not exists public.log_entries (
 
 create index if not exists log_entries_user_day_idx on public.log_entries (user_id, day);
 
+-- ---------- قوالب الوجبات: مجموعة أكلات تُضاف ليوم كاملة كـ«مخطط لها» ----------
+
+create table if not exists public.meal_templates (
+  id         uuid primary key default gen_random_uuid(),
+  user_id    uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  name       text not null check (char_length(btrim(name)) between 1 and 80),
+  -- [{foodId|null, name, unit, amount, base, items, macros}] — نفس شكل السجل بدون id
+  items      jsonb not null default '[]'::jsonb check (jsonb_typeof(items) = 'array'),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists meal_templates_user_idx on public.meal_templates (user_id);
+
 -- =========================================================
 --  دوال مساعدة
 -- =========================================================
@@ -128,16 +141,17 @@ create trigger foods_check
 alter table public.profiles    enable row level security;
 alter table public.foods       enable row level security;
 alter table public.log_entries enable row level security;
+alter table public.meal_templates enable row level security;
 
 -- الزوار غير المسجلين لا يصلون لأي شيء
-revoke all on public.profiles, public.foods, public.log_entries from anon;
+revoke all on public.profiles, public.foods, public.log_entries, public.meal_templates from anon;
 
 -- المستخدم يعدّل أهدافه ومظهره فقط — لا يستطيع منح نفسه صلاحية المشرف
 revoke insert, update on public.profiles from authenticated;
 grant select on public.profiles to authenticated;
 grant insert (id, goals, theme) on public.profiles to authenticated;  -- احتياط لو أُنشئ الحساب قبل تشغيل هذا الملف
 grant update (goals, theme) on public.profiles to authenticated;
-grant select, insert, update, delete on public.foods, public.log_entries to authenticated;
+grant select, insert, update, delete on public.foods, public.log_entries, public.meal_templates to authenticated;
 
 -- ---------- profiles ----------
 drop policy if exists "profiles: read own" on public.profiles;
@@ -193,6 +207,13 @@ create policy "foods: delete" on public.foods
 -- ---------- log_entries ----------
 drop policy if exists "log: own only" on public.log_entries;
 create policy "log: own only" on public.log_entries
+  for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+
+-- ---------- meal_templates ----------
+drop policy if exists "templates: own only" on public.meal_templates;
+create policy "templates: own only" on public.meal_templates
   for all to authenticated
   using (user_id = (select auth.uid()))
   with check (user_id = (select auth.uid()));

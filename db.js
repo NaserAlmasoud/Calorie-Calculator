@@ -178,6 +178,7 @@ const DB = (() => {
             },
             foods: saved.foods,
             log: saved.log || {},
+            templates: Array.isArray(saved.templates) ? saved.templates : [],
             isAdmin: false,
             email: null,
           };
@@ -186,10 +187,14 @@ const DB = (() => {
       return { ...JSON.parse(JSON.stringify(defaults)), isAdmin: false, email: null };
     }
 
-    let [profile, foods, entries] = await Promise.all([
+    // الجداول الأحدث اختيارية: إذا لم يُشغَّل schema.sql المحدّث بعد، يعمل الموقع بدونها
+    const optional = (promise) => promise.catch((e) => { console.warn(e); return []; });
+
+    let [profile, foods, entries, templates] = await Promise.all([
       sb.from('profiles').select('goals, theme, is_admin').eq('id', user.id).maybeSingle().then(check),
       fetchAll(() => sb.from('foods').select('*').order('created_at').order('id')),
       fetchAll(() => sb.from('log_entries').select('id, day, data').order('created_at').order('id')),
+      optional(fetchAll(() => sb.from('meal_templates').select('id, name, items').order('created_at').order('id'))),
     ]);
 
     if (!profile) {
@@ -208,6 +213,7 @@ const DB = (() => {
       },
       foods: foods.map(foodFromRow),
       log,
+      templates: templates.map((r) => ({ id: r.id, name: r.name, items: r.items || [] })),
       isAdmin: Boolean(profile.is_admin),
       email: user.email,
     };
@@ -218,7 +224,9 @@ const DB = (() => {
   function saveLocal() {
     const s = getState();
     try {
-      localStorage.setItem(LOCAL_KEY, JSON.stringify({ settings: s.settings, foods: s.foods, log: s.log }));
+      localStorage.setItem(LOCAL_KEY, JSON.stringify({
+        settings: s.settings, foods: s.foods, log: s.log, templates: s.templates,
+      }));
     } catch (e) {
       throw new Error('local_storage_failed');
     }
@@ -266,9 +274,21 @@ const DB = (() => {
     check(await sb.from('log_entries').delete().eq('id', id));
   }
 
+  /* قوالب الوجبات: {id, name, items: [نسخ أكلات بنفس شكل السجل بدون id]} */
+  async function saveTemplate(t) {
+    if (!remote) return saveLocal();
+    check(await sb.from('meal_templates').insert({ id: t.id, name: t.name, items: t.items, user_id: user.id }));
+  }
+
+  async function deleteTemplate(id) {
+    if (!remote) return saveLocal();
+    check(await sb.from('meal_templates').delete().eq('id', id));
+  }
+
   /** يحذف كل بيانات المستخدم الخاصة (لا يمس الأكلات العامة) */
   async function resetAll(settings) {
     if (!remote) return saveLocal();
+    await sb.from('meal_templates').delete().eq('user_id', user.id); // قد لا يكون الجدول موجوداً بعد
     check(await sb.from('log_entries').delete().eq('user_id', user.id));
     check(await sb.from('foods').delete().eq('owner_id', user.id).eq('is_public', false));
     await saveSettings(settings);
@@ -285,6 +305,7 @@ const DB = (() => {
     attach(fn) { getState = fn; },
     init, onAuthChange,
     signUp, signIn, signOut, sendPasswordReset, updatePassword,
-    load, saveSettings, saveFood, deleteFood, saveEntry, deleteEntry, resetAll, replaceAll,
+    load, saveSettings, saveFood, deleteFood, saveEntry, deleteEntry,
+    saveTemplate, deleteTemplate, resetAll, replaceAll,
   };
 })();
