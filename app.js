@@ -601,20 +601,20 @@ function viewHome() {
       </nav>
 
       <div class="tiles">
-        <a class="card tile" href="#/today">
+        <a class="card tile tile-today" href="#/today">
           <span class="tile-icon">${ICONS.today}</span>
           <h2>اليوم</h2>
           <p class="tile-figure"><strong>${fmt(t.kcal, 'kcal')}</strong> / ${g.kcal} <small>سعرة</small></p>
           ${progressBar(t.kcal, g.kcal, { label: 'سعرات اليوم', tone: 'kcal' })}
         </a>
-        <a class="card tile" href="#/calendar">
+        <a class="card tile tile-cal" href="#/calendar">
           <span class="tile-icon">${ICONS.calendar}</span>
           <h2>التقويم</h2>
           <p class="tile-figure">
             ${streak ? `<strong>${daysWord(streak)}</strong> التزام متتالية ${ICONS.flame}` : 'ابدأ سلسلة التزامك اليوم'}
           </p>
         </a>
-        <a class="card tile tile-wide" href="#/weight">
+        <a class="card tile tile-wide tile-weight" href="#/weight">
           <span class="tile-icon">${ICONS.scale}</span>
           <h2>الوزن</h2>
           <p class="tile-figure">

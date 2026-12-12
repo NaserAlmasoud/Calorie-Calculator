@@ -13,10 +13,10 @@ A static SPA with no build step and no server. The backend is **Supabase** (Post
 
 | File | Purpose |
 |---|---|
-| `index.html` | Shell (`lang="ar" dir="rtl"`). Loads `config.js`, `db.js` and `app.js` with `defer`. |
-| `theme.css`, `fonts/` | Owner's personal theme (from the `NaserAlmasoud/Personal-Theme` repo). Thmanyah fonts, light/dark via `data-theme`. Don't edit it here. |
-| `styles.css` | App styles. Its last section ("النمط الناعم") overrides the theme's colors with the soft pastel look, light and dark. |
-| `manifest.webmanifest`, `sw.js`, `icons/` | PWA. The service worker is network-first for site files and cache-first for `fonts/`, `vendor/`, `icons/`. Bump `CACHE` in `sw.js` when the shell list changes. |
+| `index.html` | Shell (`lang="ar" dir="rtl"`). Loads `styles.css`, `config.js`, `db.js` and `app.js` with a `?v=N` version. **Bump `?v=` here and in `sw.js` (with `CACHE`) on every change to those files**, or browsers keep old copies for up to 10 minutes and can mix old JS with new CSS. |
+| `styles.css` | The only stylesheet: fonts, the soft pastel tokens (light + dark via `data-theme`), base elements and all components. The personal theme (`theme.css`) was removed. |
+| `fonts/` | Thmanyah (Sans for UI, Serif Display for headings) and Manrope (numbers). Other files there are unused but kept. |
+| `manifest.webmanifest`, `sw.js`, `icons/` | PWA. The service worker is network-first for site files and cache-first for `fonts/`, `vendor/`, `icons/`. |
 | `app.js` | Views, hash router, calculations, auth pages |
 | `db.js` | Data layer. Uses Supabase when `config.js` is filled, otherwise localStorage (`calorie-calculator-v2`, with v1 migration). |
 | `config.js` | Supabase URL + **anon** key (public by design; RLS protects data) |
@@ -91,13 +91,12 @@ Auth uses the PKCE flow, so redirects come back as `?code=` and don't clash with
 - Users can't set `is_admin` themselves.
 
 ### Already done
-- Schema applied.
+- Schema applied, including `meal_templates` and `weights` (2026-12-12, RLS tested).
 - Email confirmation disabled.
 - Site / redirect URLs set.
 - Tested live with 15/15 checks.
 
 ### Pending for the owner
-- Re-run `supabase/schema.sql` in the SQL Editor to create `meal_templates` and `weights`. Until then, saving templates or weights fails with a toast.
 - Sign up, then make the account admin in the SQL Editor:
   ```sql
   update public.profiles set is_admin = true
@@ -115,4 +114,4 @@ Auth uses the PKCE flow, so redirects come back as `?code=` and don't clash with
 - Check the layout at a 390px phone width in RTL.
 - To test without Supabase, serve a copy whose `config.js` has empty values (localStorage mode).
 - The desktop app's built-in browser blocks service workers. Test the PWA in Chrome.
-- `theme.css` sets `direction: rtl` on every `:lang(ar)` element. `styles.css` restores `[dir="ltr"]`, so use `dir="ltr"` for signed numbers.
+- Use `dir="ltr"` for signed numbers (e.g. −1.2) so the sign stays on the left.
