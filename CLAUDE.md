@@ -14,8 +14,9 @@ A static SPA with no build step and no server. The backend is **Supabase** (Post
 | File | Purpose |
 |---|---|
 | `index.html` | Shell (`lang="ar" dir="rtl"`). Loads `config.js`, `db.js` and `app.js` with `defer`. |
-| `theme.css`, `fonts/` | Owner's personal theme (from the `NaserAlmasoud/Personal-Theme` repo). Thmanyah fonts, light/dark via `data-theme`. |
-| `styles.css` | App styles |
+| `theme.css`, `fonts/` | Owner's personal theme (from the `NaserAlmasoud/Personal-Theme` repo). Thmanyah fonts, light/dark via `data-theme`. Don't edit it here. |
+| `styles.css` | App styles. Its last section ("النمط الناعم") overrides the theme's colors with the soft pastel look, light and dark. |
+| `manifest.webmanifest`, `sw.js`, `icons/` | PWA. The service worker is network-first for site files and cache-first for `fonts/`, `vendor/`, `icons/`. Bump `CACHE` in `sw.js` when the shell list changes. |
 | `app.js` | Views, hash router, calculations, auth pages |
 | `db.js` | Data layer. Uses Supabase when `config.js` is filled, otherwise localStorage (`calorie-calculator-v2`, with v1 migration). |
 | `config.js` | Supabase URL + **anon** key (public by design; RLS protects data) |
@@ -26,7 +27,8 @@ A static SPA with no build step and no server. The backend is **Supabase** (Post
 - `#/` Home
 - `#/today[/YYYY-MM-DD]`
 - `#/food[/id]?d=draftKey&date=&temp=quick|combine`
-- `#/calendar`
+- `#/calendar` (includes the last-7-days summary)
+- `#/weight`
 - `#/settings`
 - `#/login`, `#/signup`, `#/forgot`, `#/reset`
 
@@ -47,6 +49,16 @@ Auth uses the PKCE flow, so redirects come back as `?code=` and don't clash with
 - `foodId: null` marks a **today-only** food:
   - "أكلة لليوم فقط" (quick) or "تجميع أكلات" (combine).
   - It isn't saved to the user's foods unless "حفظ في أكلاتي" is clicked.
+- `planned: true` marks a meal added from a template or "كرر أمس" that the user hasn't confirmed eating.
+  - Planned meals don't count in `dayTotals`, so they don't affect goals, the calendar or the streak.
+  - "أكلتها" removes the flag.
+- Deleting a logged meal waits 5 s (`UNDO_MS`) before the DB delete, so "تراجع" can restore it.
+
+### Meal template
+`{id, name, items:[log entry without id/planned]}`. Applying one adds its items as planned meals.
+
+### Weight
+`{'YYYY-MM-DD': kg}`, one reading per day (upsert).
 
 ### Macro rules
 - kcal = 4·protein + 4·carb + 9·fat. A missing field is auto-calculated.
@@ -65,6 +77,10 @@ Auth uses the PKCE flow, so redirects come back as `?code=` and don't clash with
 - `profiles` (goals, theme, is_admin)
 - `foods` (owner_id, is_public, items jsonb, macros jsonb)
 - `log_entries` (user_id, day, data jsonb)
+- `meal_templates` (user_id, name, items jsonb)
+- `weights` (user_id, day, kg), primary key (user_id, day)
+
+`db.js` loads `meal_templates` and `weights` as optional, so the site still works before they exist.
 
 ### RLS
 - **Private** foods are visible only to their owner.
@@ -81,6 +97,7 @@ Auth uses the PKCE flow, so redirects come back as `?code=` and don't clash with
 - Tested live with 15/15 checks.
 
 ### Pending for the owner
+- Re-run `supabase/schema.sql` in the SQL Editor to create `meal_templates` and `weights`. Until then, saving templates or weights fails with a toast.
 - Sign up, then make the account admin in the SQL Editor:
   ```sql
   update public.profiles set is_admin = true
@@ -96,3 +113,6 @@ Auth uses the PKCE flow, so redirects come back as `?code=` and don't clash with
 - No test suite is committed.
 - Verify in a browser (Playwright) by serving the folder over http, not `file://`, because fonts need CORS.
 - Check the layout at a 390px phone width in RTL.
+- To test without Supabase, serve a copy whose `config.js` has empty values (localStorage mode).
+- The desktop app's built-in browser blocks service workers. Test the PWA in Chrome.
+- `theme.css` sets `direction: rtl` on every `:lang(ar)` element. `styles.css` restores `[dir="ltr"]`, so use `dir="ltr"` for signed numbers.
