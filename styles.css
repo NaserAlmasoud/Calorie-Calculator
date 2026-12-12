@@ -842,6 +842,10 @@ input[inputmode="decimal"] { text-align: right; }
 .unit-picker span,
 .segmented span { border-radius: var(--radius-full); border-color: transparent; background: var(--accent-soft); }
 .chip { background: var(--bg-sunken); }
+.btn-secondary { border-color: transparent; background: var(--accent-soft); }
+.btn-secondary:hover { background: var(--bg-selection); }
+.add-card { border-color: var(--bg-selection); background: var(--bg-raised); }
+.picker::backdrop { background: rgb(30 27 46 / .45); }
 
 /* أشرطة التقدم */
 .bar { border: 0; background: var(--bg-sunken); }
