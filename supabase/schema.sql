@@ -34,6 +34,30 @@ create table if not exists public.foods (
 create index if not exists foods_owner_idx  on public.foods (owner_id);
 create index if not exists foods_public_idx on public.foods (is_public) where is_public;
 
+-- ---------- أقسام الأكلات: عامة (يضيفها المشرف) أو خاصة بصاحبها ----------
+
+create table if not exists public.categories (
+  id         uuid primary key default gen_random_uuid(),
+  -- الأقسام الرئيسية الأربعة بلا مالك
+  owner_id   uuid default auth.uid() references auth.users (id) on delete cascade,
+  is_public  boolean not null default false,
+  name       text not null check (char_length(btrim(name)) between 1 and 40),
+  sort       int not null default 100,
+  created_at timestamptz not null default now(),
+  check (is_public or owner_id is not null)
+);
+
+insert into public.categories (id, owner_id, is_public, name, sort) values
+  ('00000000-0000-4000-8000-000000000001', null, true, 'بروتين', 1),
+  ('00000000-0000-4000-8000-000000000002', null, true, 'كارب',   2),
+  ('00000000-0000-4000-8000-000000000003', null, true, 'مشروب',  3),
+  ('00000000-0000-4000-8000-000000000004', null, true, 'وجبة',   4)
+on conflict (id) do nothing;
+
+alter table public.foods
+  add column if not exists category_id uuid references public.categories (id) on delete set null;
+create index if not exists foods_category_idx on public.foods (category_id);
+
 -- ---------- السجل اليومي: نسخة مستقلة من الأكلة وقت تسجيلها ----------
 
 create table if not exists public.log_entries (
@@ -135,6 +159,16 @@ begin
       using hint = 'هذه الأكلة مكون في أكلة عامة أخرى';
   end if;
 
+  -- القسم: عام، أو خاص بصاحب الأكلة (والأكلة العامة في قسم عام فقط)
+  if new.category_id is not null and not exists (
+    select 1 from public.categories c
+    where c.id = new.category_id
+      and (c.is_public or (not new.is_public and c.owner_id = new.owner_id))
+  ) then
+    raise exception 'bad_category'
+      using hint = 'القسم غير متاح لهذه الأكلة';
+  end if;
+
   return new;
 end;
 $$;
@@ -153,9 +187,15 @@ alter table public.foods       enable row level security;
 alter table public.log_entries enable row level security;
 alter table public.meal_templates enable row level security;
 alter table public.weights     enable row level security;
+alter table public.categories  enable row level security;
 
 -- الزوار غير المسجلين لا يصلون لأي شيء
-revoke all on public.profiles, public.foods, public.log_entries, public.meal_templates, public.weights from anon;
+revoke all on public.profiles, public.foods, public.log_entries, public.meal_templates, public.weights, public.categories from anon;
+
+-- الأقسام: لا يتغير كونها عامة أو مالكها بعد إنشائها
+revoke update on public.categories from authenticated;
+grant select, insert, delete on public.categories to authenticated;
+grant update (name, sort) on public.categories to authenticated;
 
 -- المستخدم يعدّل أهدافه ومظهره فقط — لا يستطيع منح نفسه صلاحية المشرف
 revoke insert, update on public.profiles from authenticated;
@@ -209,6 +249,36 @@ create policy "foods: update" on public.foods
 
 drop policy if exists "foods: delete" on public.foods;
 create policy "foods: delete" on public.foods
+  for delete to authenticated
+  using (
+    (not is_public and owner_id = (select auth.uid()))
+    or (is_public and (select public.is_admin()))
+  );
+
+-- ---------- categories ----------
+drop policy if exists "categories: read public or own" on public.categories;
+create policy "categories: read public or own" on public.categories
+  for select to authenticated
+  using (is_public or owner_id = (select auth.uid()));
+
+drop policy if exists "categories: insert" on public.categories;
+create policy "categories: insert" on public.categories
+  for insert to authenticated
+  with check (
+    owner_id = (select auth.uid())
+    and (not is_public or (select public.is_admin()))
+  );
+
+drop policy if exists "categories: update" on public.categories;
+create policy "categories: update" on public.categories
+  for update to authenticated
+  using (
+    (not is_public and owner_id = (select auth.uid()))
+    or (is_public and (select public.is_admin()))
+  );
+
+drop policy if exists "categories: delete" on public.categories;
+create policy "categories: delete" on public.categories
   for delete to authenticated
   using (
     (not is_public and owner_id = (select auth.uid()))

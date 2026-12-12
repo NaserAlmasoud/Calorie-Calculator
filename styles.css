@@ -607,6 +607,7 @@ input[inputmode="decimal"] { text-align: right; }
 
 .qty-row { display: grid; grid-template-columns: minmax(96px, 1fr) auto; gap: var(--space-3); align-items: end; }
 @media (max-width: 400px) { .qty-row { grid-template-columns: 1fr; } }
+.qty-row[hidden] { display: none; }
 
 .unit-picker,
 .segmented { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); }
@@ -696,6 +697,98 @@ input[inputmode="decimal"] { text-align: right; }
 .saved-item .tag { margin-inline-start: var(--space-2); font-size: 12px; }
 .saved-actions { display: flex; align-items: center; gap: var(--space-2); }
 .saved-actions .btn-sm { margin: 0; }
+
+/* ---------- قائمة الأكلات والفلاتر ---------- */
+
+a.add-card { text-decoration: none; margin-block-end: var(--space-4); }
+.add-zone a.add-card { margin-block-end: 0; }
+.tag-cat { background: var(--bg-sunken); color: var(--ink-muted); }
+
+.filters { display: grid; gap: var(--space-3); margin-block-end: var(--space-4); }
+/* الأقسام في سطر واحد يتمرر أفقياً على الجوال */
+.chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-block: 2px; margin-inline: -2px; padding-inline: 2px; }
+.chips::-webkit-scrollbar { display: none; }
+.chips label { flex: none; }
+.chips span { min-block-size: 38px; min-inline-size: 0; font-size: 15px; white-space: nowrap; }
+.chips-sm span { min-block-size: 34px; font-size: 14px; background: var(--bg-sunken); color: var(--ink-muted); }
+
+.cat-picker legend { padding: 0; margin-block-end: var(--space-1); }
+.chips-wrap { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.chip-add {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-block-size: 44px;
+  padding-inline: var(--space-4);
+  border: 2px dashed var(--bg-selection);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+}
+.chip-add .icon { inline-size: 16px; block-size: 16px; }
+.cat-new { display: flex; gap: var(--space-2); align-items: center; margin-block-start: var(--space-2); flex-wrap: wrap; }
+.cat-new[hidden] { display: none; }
+.cat-new input[type="text"] { flex: 1; min-inline-size: 140px; }
+.check-sm { padding: var(--space-2) var(--space-3); }
+
+.cats-manage { display: grid; gap: var(--space-3); margin-block-start: var(--space-6); padding: var(--space-4); }
+.cats-manage summary { cursor: pointer; font-weight: 700; font-size: 18px; }
+.cats-manage[open] { gap: var(--space-3); }
+.cats-manage .saved-list, .cats-manage .form-note { margin-block-start: var(--space-3); }
+.cats-manage .saved-item { background: var(--bg-sunken); box-shadow: none; }
+
+/* ---------- صفحة إضافة أكلات لليوم ---------- */
+
+.add-list { overflow: visible; margin-block-end: var(--space-4); }
+.add-list .picker-item { flex-direction: row; align-items: center; gap: var(--space-3); background: var(--bg-raised); box-shadow: var(--shadow-soft); }
+.add-list .picker-item.is-picked { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+.pick-check {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 26px;
+  block-size: 26px;
+  border-radius: var(--radius-full);
+  border: 2px solid var(--bg-selection);
+  color: var(--on-accent);
+}
+.is-picked .pick-check { background: var(--accent); border-color: var(--accent); }
+.pick-body { display: grid; gap: var(--space-1); }
+.pick-body .tag { font-size: 12px; }
+
+.add-tray {
+  position: sticky;
+  inset-block-end: var(--space-3);
+  display: grid;
+  gap: var(--space-3);
+  margin-block-start: var(--space-4);
+  padding: var(--space-4);
+  max-block-size: 48dvh;
+  overflow-y: auto;
+  box-shadow: var(--shadow-float, var(--shadow-soft));
+  z-index: 6;
+}
+.add-tray[hidden], .add-tray [hidden] { display: none; }
+.add-tray .ing-row { background: var(--bg-sunken); }
+
+/* اسم الأكلة المسجّلة قابل للتعديل مباشرة */
+.entry-head h3 { display: flex; align-items: center; gap: var(--space-2); min-inline-size: 0; }
+.entry-name {
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 0;
+  padding: 2px var(--space-2);
+  margin-inline-start: calc(-1 * var(--space-2));
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  font-family: var(--font-heading);
+  color: inherit;
+}
+.entry-name:hover { background: var(--bg-sunken); }
+.entry-name:focus { background: var(--bg-sunken); }
 
 /* ---------- التقويم ---------- */
 

@@ -109,7 +109,10 @@ const DB = (() => {
     unit: r.unit,
     macros: r.macros,
     items: r.items || [],
+    categoryId: r.category_id || null,
   });
+
+  const catFromRow = (r) => ({ id: r.id, ownerId: r.owner_id, isPublic: r.is_public, name: r.name, sort: r.sort });
 
   /* ---------- بيانات النسخ السابقة في المتصفح ---------- */
 
@@ -180,6 +183,8 @@ const DB = (() => {
             log: saved.log || {},
             templates: Array.isArray(saved.templates) ? saved.templates : [],
             weights: saved.weights && typeof saved.weights === 'object' ? saved.weights : {},
+            // الأقسام الرئيسية ثابتة + أقسام المستخدم
+            categories: [...defaults.categories, ...(Array.isArray(saved.categories) ? saved.categories.filter((c) => !c.isPublic) : [])],
             isAdmin: false,
             email: null,
           };
@@ -191,12 +196,13 @@ const DB = (() => {
     // الجداول الأحدث اختيارية: إذا لم يُشغَّل schema.sql المحدّث بعد، يعمل الموقع بدونها
     const optional = (promise) => promise.catch((e) => { console.warn(e); return []; });
 
-    let [profile, foods, entries, templates, weightRows] = await Promise.all([
+    let [profile, foods, entries, templates, weightRows, cats] = await Promise.all([
       sb.from('profiles').select('goals, theme, is_admin').eq('id', user.id).maybeSingle().then(check),
       fetchAll(() => sb.from('foods').select('*').order('created_at').order('id')),
       fetchAll(() => sb.from('log_entries').select('id, day, data').order('created_at').order('id')),
       optional(fetchAll(() => sb.from('meal_templates').select('id, name, items').order('created_at').order('id'))),
       optional(fetchAll(() => sb.from('weights').select('day, kg').order('day'))),
+      optional(fetchAll(() => sb.from('categories').select('id, owner_id, is_public, name, sort').order('sort').order('created_at'))),
     ]);
 
     if (!profile) {
@@ -217,6 +223,7 @@ const DB = (() => {
       log,
       templates: templates.map((r) => ({ id: r.id, name: r.name, items: r.items || [] })),
       weights: Object.fromEntries(weightRows.map((r) => [r.day, Number(r.kg)])),
+      categories: cats.length ? cats.map(catFromRow) : [...defaults.categories],
       isAdmin: Boolean(profile.is_admin),
       email: user.email,
     };
@@ -229,6 +236,7 @@ const DB = (() => {
     try {
       localStorage.setItem(LOCAL_KEY, JSON.stringify({
         settings: s.settings, foods: s.foods, log: s.log, templates: s.templates, weights: s.weights,
+        categories: s.categories.filter((c) => !c.isPublic),
       }));
     } catch (e) {
       throw new Error('local_storage_failed');
@@ -255,6 +263,7 @@ const DB = (() => {
       unit: food.unit,
       macros: food.macros,
       items: food.items,
+      category_id: food.categoryId || null,
     };
     if (isNew) check(await sb.from('foods').insert({ ...row, id: food.id, owner_id: user.id }));
     else await updateOne(sb.from('foods').update(row).eq('id', food.id));
@@ -275,6 +284,18 @@ const DB = (() => {
   async function deleteEntry(id) {
     if (!remote) return saveLocal();
     check(await sb.from('log_entries').delete().eq('id', id));
+  }
+
+  /* أقسام الأكلات: {id, ownerId, isPublic, name, sort} */
+  async function saveCategory(c) {
+    if (!remote) return saveLocal();
+    check(await sb.from('categories').insert({ id: c.id, name: c.name, is_public: Boolean(c.isPublic), owner_id: user.id }));
+  }
+
+  /** حذف قسم — أكلاته تبقى بدون قسم */
+  async function deleteCategory(id) {
+    if (!remote) return saveLocal();
+    check(await sb.from('categories').delete().eq('id', id));
   }
 
   /* قوالب الوجبات: {id, name, items: [نسخ أكلات بنفس شكل السجل بدون id]} */
@@ -307,6 +328,7 @@ const DB = (() => {
     await sb.from('weights').delete().eq('user_id', user.id);
     check(await sb.from('log_entries').delete().eq('user_id', user.id));
     check(await sb.from('foods').delete().eq('owner_id', user.id).eq('is_public', false));
+    await sb.from('categories').delete().eq('owner_id', user.id).eq('is_public', false);
     await saveSettings(settings);
   }
 
@@ -322,6 +344,6 @@ const DB = (() => {
     init, onAuthChange,
     signUp, signIn, signOut, sendPasswordReset, updatePassword,
     load, saveSettings, saveFood, deleteFood, saveEntry, deleteEntry,
-    saveTemplate, deleteTemplate, saveWeight, deleteWeight, resetAll, replaceAll,
+    saveCategory, deleteCategory, saveTemplate, deleteTemplate, saveWeight, deleteWeight, resetAll, replaceAll,
   };
 })();

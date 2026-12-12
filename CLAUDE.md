@@ -26,7 +26,9 @@ A static SPA with no build step and no server. The backend is **Supabase** (Post
 ## Routes (hash)
 - `#/` Home
 - `#/today[/YYYY-MM-DD]`
-- `#/food[/id]?d=draftKey&date=&temp=quick|combine`
+- `#/foods` food list ("قائمة الأكلات" on Home): "إضافة أكلة" button, filters (category, public/private, search), category management
+- `#/food[/id]?d=draftKey&date=&temp=quick` food form; `temp=quick` = name + macros only, logged for the day without saving
+- `#/add/YYYY-MM-DD` add-to-day page: multi-select. One food → logged under its name with the chosen amount; 2+ → merged into one `foodId:null` entry named "الوجبة <ordinal>" (editable before, and on the Today page after)
 - `#/calendar` (includes the last-7-days summary)
 - `#/weight`
 - `#/settings`
@@ -37,7 +39,7 @@ Auth uses the PKCE flow, so redirects come back as `?code=` and don't clash with
 ## Data model
 
 ### Food
-`{id (uuid), ownerId, isPublic, name, qty, unit, items:[{foodId,name,unit,amount,macros}], macros}`
+`{id (uuid), ownerId, isPublic, categoryId|null, name, qty, unit, items:[{foodId,name,unit,amount,macros}], macros}`
 - Macros are for `qty`. Units: غ / مل / حبة / حصة.
 - Foods can contain other foods, nested to any depth.
   - `containsFood` prevents cycles.
@@ -47,12 +49,18 @@ Auth uses the PKCE flow, so redirects come back as `?code=` and don't clash with
 `{id, v:2, foodId|null, name, unit, amount, base:{amount,macros}, items(with base), macros}`
 - An entry is an independent snapshot, so later edits to the food don't change past days.
 - `foodId: null` marks a **today-only** food:
-  - "أكلة لليوم فقط" (quick) or "تجميع أكلات" (combine).
+  - "أكلة لليوم فقط" (quick) or a merged meal from `#/add`.
   - It isn't saved to the user's foods unless "حفظ في أكلاتي" is clicked.
 - `planned: true` marks a meal added from a template or "كرر أمس" that the user hasn't confirmed eating.
   - Planned meals don't count in `dayTotals`, so they don't affect goals, the calendar or the streak.
   - "أكلتها" removes the flag.
 - Deleting a logged meal waits 5 s (`UNDO_MS`) before the DB delete, so "تراجع" can restore it.
+
+### Category
+`{id, ownerId, isPublic, name, sort}`
+- 4 main public categories with fixed ids `00000000-0000-4000-8000-00000000000{1..4}` (بروتين، كارب، مشروب، وجبة), `sort` 1–4; same ids in `MAIN_CATEGORIES` (app.js) and the DB seed. They can't be deleted from the UI.
+- Admin adds public categories; any user adds private ones (visible only to them). Public foods can only use public categories (trigger `check_food` → `bad_category`).
+- Deleting a category leaves its foods uncategorized (`on delete set null`).
 
 ### Meal template
 `{id, name, items:[log entry without id/planned]}`. Applying one adds its items as planned meals.
@@ -75,12 +83,13 @@ Auth uses the PKCE flow, so redirects come back as `?code=` and don't clash with
 
 ### Tables
 - `profiles` (goals, theme, is_admin)
-- `foods` (owner_id, is_public, items jsonb, macros jsonb)
+- `foods` (owner_id, is_public, category_id, items jsonb, macros jsonb)
+- `categories` (owner_id null for the main 4, is_public, name, sort); only `name, sort` are updatable
 - `log_entries` (user_id, day, data jsonb)
 - `meal_templates` (user_id, name, items jsonb)
 - `weights` (user_id, day, kg), primary key (user_id, day)
 
-`db.js` loads `meal_templates` and `weights` as optional, so the site still works before they exist.
+`db.js` loads `meal_templates`, `weights` and `categories` as optional, so the site still works before they exist.
 
 ### RLS
 - **Private** foods are visible only to their owner.
@@ -91,7 +100,7 @@ Auth uses the PKCE flow, so redirects come back as `?code=` and don't clash with
 - Users can't set `is_admin` themselves.
 
 ### Already done
-- Schema applied, including `meal_templates` and `weights` (2026-12-12, RLS tested).
+- Schema applied, including `meal_templates`, `weights` and `categories` + `foods.category_id` (2026-12-12, RLS tested).
 - Email confirmation disabled.
 - Site / redirect URLs set.
 - Tested live with 15/15 checks.

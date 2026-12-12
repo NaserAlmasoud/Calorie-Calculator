@@ -16,6 +16,15 @@ const MACROS = [
 const KCAL_PER_GRAM = { protein: 4, carb: 4, fat: 9 };
 const UNITS = ['غ', 'مل', 'حبة', 'حصة'];
 
+// الأقسام الرئيسية — نفس المعرّفات في قاعدة البيانات (schema.sql)
+const MAIN_CATEGORIES = [
+  { id: '00000000-0000-4000-8000-000000000001', ownerId: null, isPublic: true, name: 'بروتين', sort: 1 },
+  { id: '00000000-0000-4000-8000-000000000002', ownerId: null, isPublic: true, name: 'كارب',   sort: 2 },
+  { id: '00000000-0000-4000-8000-000000000003', ownerId: null, isPublic: true, name: 'مشروب',  sort: 3 },
+  { id: '00000000-0000-4000-8000-000000000004', ownerId: null, isPublic: true, name: 'وجبة',   sort: 4 },
+];
+const MAIN_IDS = new Set(MAIN_CATEGORIES.map((c) => c.id));
+
 const DEFAULT_STATE = {
   settings: {
     goals: { kcal: 2000, protein: 150, carb: 250, fat: 65 },
@@ -23,7 +32,9 @@ const DEFAULT_STATE = {
   },
   // أكلة: إما قيم مُدخلة مباشرة، أو مكونة من أكلات أخرى (items)؛ القيم لكمية qty
   // isPublic: أكلة عامة يضيفها المشرف ويشوفها الجميع
-  foods: [],  // {id, ownerId, isPublic, name, qty, unit, items: [{foodId, name, unit, amount, macros}], macros}
+  foods: [],  // {id, ownerId, isPublic, categoryId, name, qty, unit, items: [{foodId, name, unit, amount, macros}], macros}
+  // أقسام الأكلات: الرئيسية والعامة يضيفها المشرف، والخاصة يضيفها المستخدم لأكلاته
+  categories: MAIN_CATEGORIES, // {id, ownerId, isPublic, name, sort}
   // foodId = null للأكلات المسجّلة لليوم فقط (غير محفوظة)
   // planned: true = أكلة مخطط لها (من قالب) لم يؤكد المستخدم أنه أكلها — لا تُحسب في المجموع
   log: {},    // {'YYYY-MM-DD': [{id, v, foodId, name, unit, amount, base, items, macros, planned?}]}
@@ -154,6 +165,7 @@ function dbErrorText(e) {
   const msg = String(e?.message || e);
   if (msg.includes('public_food_private_item')) return 'الأكلة العامة لا يمكن أن تحتوي مكوناً خاصاً';
   if (msg.includes('public_food_in_use')) return 'هذه الأكلة مكوّن في أكلة عامة أخرى';
+  if (msg.includes('bad_category')) return 'القسم غير متاح لهذه الأكلة';
   if (msg.includes('not_allowed') || msg.includes('row-level security')) return 'ليس لديك صلاحية لهذا التعديل';
   if (msg.includes('local_storage_failed')) return 'تعذّر الحفظ في المتصفح';
   if (/Failed to fetch|NetworkError/i.test(msg)) return 'تعذّر الاتصال — تحقق من الإنترنت';
@@ -269,6 +281,81 @@ function streakDays() {
 }
 
 const findFood = (id) => state.foods.find((f) => f.id === id);
+
+/* ---------- الأقسام ---------- */
+
+const findCat = (id) => state.categories.find((c) => c.id === id);
+const canEditCat = (c) => !MAIN_IDS.has(c.id) && (!c.isPublic || state.isAdmin);
+
+/** الأقسام مرتبة: الرئيسية أولاً، ثم العامة، ثم الخاصة */
+function sortedCats() {
+  return [...state.categories].sort((a, b) =>
+    (a.sort - b.sort) || (Number(b.isPublic) - Number(a.isPublic)) || a.name.localeCompare(b.name, 'ar'));
+}
+
+/** الأقسام المتاحة لأكلة: العامة دائماً، والخاصة للأكلات الخاصة فقط */
+const catsFor = (isPublic) => sortedCats().filter((c) => c.isPublic || !isPublic);
+
+function addCategory(name, isPublic) {
+  const cat = { id: uid(), ownerId: DB.user?.id || null, isPublic: Boolean(isPublic), name, sort: 100 };
+  state.categories.push(cat);
+  persist(DB.saveCategory(cat));
+  return cat;
+}
+
+function deleteCategory(cat) {
+  state.categories = state.categories.filter((c) => c.id !== cat.id);
+  state.foods.forEach((f) => { if (f.categoryId === cat.id) f.categoryId = null; });
+  persist(DB.deleteCategory(cat.id));
+}
+
+/** فلتر قوائم الأكلات — يبقى بين الصفحات */
+const foodFilter = { cat: 'all', scope: 'all', q: '' };
+
+function filterFoods(foods) {
+  const { cat, scope, q } = foodFilter;
+  return foods.filter((f) =>
+    (cat === 'all' || (cat === 'none' ? !findCat(f.categoryId) : f.categoryId === cat))
+    && (scope === 'all' || (scope === 'public') === Boolean(f.isPublic))
+    && (!q || f.name.includes(q)));
+}
+
+/** أزرار الفلترة: الأقسام، وعامة/خاصة (إذا فيه أكلات عامة) */
+function filterBar() {
+  const cats = sortedCats();
+  const hasUncat = state.foods.some((f) => !findCat(f.categoryId));
+  if (foodFilter.cat !== 'all' && foodFilter.cat !== 'none' && !findCat(foodFilter.cat)) foodFilter.cat = 'all';
+  const chip = (group, value, label, current) => `
+    <label><input type="radio" name="${group}" value="${value}" ${current === value ? 'checked' : ''}><span>${esc(label)}</span></label>`;
+  const showScope = DB.remote || state.foods.some((f) => f.isPublic);
+  return `
+    <div class="filters">
+      <input type="search" placeholder="ابحث عن أكلة…" value="${esc(foodFilter.q)}" data-filter-q aria-label="بحث">
+      <div class="segmented chips" role="radiogroup" aria-label="القسم">
+        ${chip('fcat', 'all', 'الكل', foodFilter.cat)}
+        ${cats.map((c) => chip('fcat', c.id, c.name, foodFilter.cat)).join('')}
+        ${hasUncat ? chip('fcat', 'none', 'بدون قسم', foodFilter.cat) : ''}
+      </div>
+      ${showScope ? `
+        <div class="segmented chips chips-sm" role="radiogroup" aria-label="النوع">
+          ${chip('fscope', 'all', 'الكل', foodFilter.scope)}
+          ${chip('fscope', 'public', 'عامة', foodFilter.scope)}
+          ${chip('fscope', 'private', 'خاصة', foodFilter.scope)}
+        </div>` : ''}
+    </div>`;
+}
+
+/** يربط أزرار الفلترة ويستدعي onChange عند أي تغيير */
+function wireFilters(root, onChange) {
+  $('[data-filter-q]', root).addEventListener('input', (ev) => { foodFilter.q = ev.target.value.trim(); onChange(); });
+  $$('input[name="fcat"]', root).forEach((r) => r.addEventListener('change', () => { foodFilter.cat = r.value; onChange(); }));
+  $$('input[name="fscope"]', root).forEach((r) => r.addEventListener('change', () => { foodFilter.scope = r.value; onChange(); }));
+}
+
+const catBadge = (f) => {
+  const c = findCat(f.categoryId);
+  return c ? `<span class="tag tag-pill tag-cat">${esc(c.name)}</span>` : '';
+};
 
 /** هل تحتوي الأكلة (مباشرة أو عبر أكلات داخلها) على الأكلة targetId؟ */
 function containsFood(food, targetId, seen = new Set()) {
@@ -594,9 +681,9 @@ function viewHome() {
       </header>
 
       <nav class="actions actions-single" aria-label="إضافة">
-        <a class="action-btn" href="#/food">
+        <a class="action-btn" href="#/foods">
           <span class="action-icon">${ICONS.meal}</span>
-          <span>إضافة أكلة</span>
+          <span>قائمة الأكلات</span>
         </a>
       </nav>
 
@@ -641,7 +728,10 @@ function viewToday(date) {
   const entryCard = (e) => `
     <article class="card entry ${e.planned ? 'is-planned' : ''}" data-id="${e.id}">
       <div class="entry-head">
-        <h3>${esc(e.name)}${e.foodId ? '' : ' <span class="tag tag-pill tag-temp">لليوم فقط</span>'}</h3>
+        <h3>
+          <input class="entry-name" type="text" maxlength="120" value="${esc(e.name)}" data-entry-name aria-label="اسم الأكلة">
+          ${e.foodId ? '' : '<span class="tag tag-pill tag-temp">لليوم فقط</span>'}
+        </h3>
         ${e.items.length ? '' : `
           <label class="entry-item-amount entry-amount">
             <span class="sr-only">كمية ${esc(e.name)}</span>
@@ -727,19 +817,18 @@ function viewToday(date) {
         <div class="entries">${planned.map(entryCard).join('')}</div>` : ''}
 
       <div class="entries add-zone">
-        <button class="add-card" data-open-picker>
+        <a class="add-card" href="#/add/${date}">
           ${ICONS.plus}<span>إضافة أكلة لهذا اليوم</span>
-        </button>
+        </a>
         <div class="temp-actions">
           <a class="btn btn-secondary" href="#/food?date=${date}&temp=quick">${ICONS.plus} أكلة لليوم فقط</a>
-          <a class="btn btn-secondary" href="#/food?date=${date}&temp=combine">${ICONS.plus} تجميع أكلات</a>
           ${prevEaten.length ? `
             <button class="btn btn-secondary" type="button" data-copy-prev>
               ${ICONS.copy} كرر ${isToday ? 'أمس' : 'اليوم السابق'} (${prevEaten.length})
             </button>` : ''}
           <button class="btn btn-secondary" type="button" data-open-templates>${ICONS.template} قوالب الوجبات</button>
         </div>
-        <p class="form-note center">«لليوم فقط» و«التجميع» تُسجَّل في هذا اليوم بدون ما تنحفظ في أكلاتك.</p>
+        <p class="form-note center">«لليوم فقط» اسم وقيم تُسجَّل في هذا اليوم بدون ما تنحفظ في أكلاتك.</p>
       </div>
 
       <dialog class="picker float" id="templates" aria-label="قوالب الوجبات">
@@ -757,16 +846,6 @@ function viewToday(date) {
           <button class="btn btn-secondary" type="submit" ${entries.length ? '' : 'disabled'}>حفظ القالب</button>
           ${entries.length ? '' : '<p class="form-note">سجّل أكلات في هذا اليوم أولاً عشان تحفظها كقالب.</p>'}
         </form>
-      </dialog>
-
-      <dialog class="picker float" id="picker" aria-label="اختر أكلة">
-        <div class="picker-head">
-          <h2>اختر أكلة</h2>
-          <button class="icon-btn icon-btn-sm" data-close aria-label="إغلاق">${ICONS.close}</button>
-        </div>
-        <input type="search" placeholder="ابحث عن أكلة…" data-search aria-label="بحث">
-        <ul class="picker-list" data-list></ul>
-        <a class="btn btn-secondary picker-new" href="#/food?date=${date}">${ICONS.plus} أكلة جديدة (تُحفظ)</a>
       </dialog>
 
       <a class="fab" href="#/" aria-label="العودة للرئيسية">${ICONS.back}</a>`,
@@ -789,6 +868,15 @@ function viewToday(date) {
           render();
           persist(DB.saveEntry(date, entry, false));
         });
+        // تعديل الاسم: يغيّر هذا السجل فقط، لا الأكلة المحفوظة
+        $('[data-entry-name]', card).addEventListener('change', (ev) => {
+          const name = ev.target.value.trim();
+          if (!name) { ev.target.value = entry.name; return; }
+          entry.name = name;
+          persist(DB.saveEntry(date, entry, false));
+          toast('تم تعديل الاسم');
+        });
+        $('[data-entry-name]', card).addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.target.blur(); });
         $('[data-remove]', card).addEventListener('click', () => deleteEntryWithUndo(date, entry));
         $('[data-save-food]', card)?.addEventListener('click', () => {
           const food = saveEntryAsFood(date, entry);
@@ -859,54 +947,6 @@ function viewToday(date) {
         persist(DB.saveTemplate(tpl));
       });
 
-      // نافذة اختيار الأكلة
-      const dlg = $('#picker', root);
-      const list = $('[data-list]', dlg);
-      const search = $('[data-search]', dlg);
-      const pickerItem = (f, uses = 0) => `
-        <li><button class="picker-item" data-food="${f.id}">
-          <strong>${esc(f.name)} <span class="subtle">${fmt(f.qty)} ${esc(f.unit)}</span> ${publicBadge(f)}</strong>
-          <span class="inline-macros">${macroInline(f.macros)}${uses ? `<span>· ${uses} مرات</span>` : ''}</span>
-        </button></li>`;
-      const fill = () => {
-        const q = search.value.trim();
-        const foods = state.foods.filter((f) => !q || f.name.includes(q)).sort(byName);
-        if (!foods.length) {
-          list.innerHTML = `<li class="subtle">${state.foods.length ? 'لا توجد نتائج' : 'لا توجد أكلات محفوظة بعد.'}</li>`;
-          return;
-        }
-        // بدون بحث: الأكثر استخداماً أولاً
-        const usage = foodUsage();
-        const top = q ? [] : foods
-          .filter((f) => usage.get(f.id) >= 2)
-          .sort((a, b) => usage.get(b.id) - usage.get(a.id))
-          .slice(0, 5);
-        const topIds = new Set(top.map((f) => f.id));
-        list.innerHTML = top.length
-          ? `<li class="picker-group">الأكثر استخداماً</li>
-             ${top.map((f) => pickerItem(f, usage.get(f.id))).join('')}
-             <li class="picker-group">كل الأكلات</li>
-             ${foods.filter((f) => !topIds.has(f.id)).map((f) => pickerItem(f)).join('')}`
-          : foods.map((f) => pickerItem(f)).join('');
-      };
-      $('[data-open-picker]', root).addEventListener('click', () => {
-        search.value = '';
-        fill();
-        dlg.showModal();
-        if (state.foods.length) search.focus();
-      });
-      search.addEventListener('input', fill);
-      $('[data-close]', dlg).addEventListener('click', () => dlg.close());
-      dlg.addEventListener('click', (ev) => { if (ev.target === dlg) dlg.close(); });
-      list.addEventListener('click', (ev) => {
-        const btn = ev.target.closest('[data-food]');
-        if (!btn) return;
-        const food = findFood(btn.dataset.food);
-        addFoodToDay(date, food);
-        dlg.close();
-        render();
-        toast(`أُضيفت ${food.name}`);
-      });
     },
   };
 }
@@ -916,10 +956,10 @@ function viewToday(date) {
 // المسودات تبقى عند الانتقال لإنشاء أكلة فرعية ثم العودة (حتى مع زر رجوع المتصفح)
 const drafts = new Map();
 
-// أنواع الأكلة المؤقتة: تُسجَّل في اليوم فقط ولا تُحفظ في الأكلات
+// أكلة مؤقتة: اسم وماكروز فقط، تُسجَّل في اليوم ولا تُحفظ في الأكلات
+// (دمج عدة أكلات صار من صفحة الإضافة: #/add)
 const TEMP_MODES = {
-  quick:   { title: 'أكلة لليوم فقط',      name: 'أكلة سريعة' },
-  combine: { title: 'تجميع أكلات لليوم',   name: 'أكلة مجمّعة' },
+  quick: { title: 'أكلة لليوم فقط', name: 'أكلة سريعة' },
 };
 
 function draftHref(d) {
@@ -933,8 +973,8 @@ function newFoodDraft(food, { date = null, parentKey = null, temp = null, isPubl
     date,
     parentKey,
     temp,
-    autoRow: temp === 'combine',
     isPublic: food ? Boolean(food.isPublic) : isPublic,
+    categoryId: food?.categoryId || null,
     name: food?.name || '',
     qty: food?.qty ?? (temp ? '1' : ''),
     unit: food?.unit || (temp ? 'حصة' : 'غ'),
@@ -969,6 +1009,7 @@ function foodListItem(f) {
       <div>
         <strong>${esc(f.name)}</strong>
         <span class="subtle">${fmt(f.qty)} ${esc(f.unit)}</span>
+        ${catBadge(f)}
         ${publicBadge(f)}
         ${f.items.length ? `<span class="tag tag-pill">${f.items.length} مكونات</span>` : ''}
         <div class="inline-macros">${macroInline(f.macros)}</div>
@@ -1002,7 +1043,7 @@ function viewFood(id, query) {
   const editing = draft.editId ? findFood(draft.editId) : null;
   const parent = draft.parentKey ? drafts.get(draft.parentKey) : null;
   const temp = draft.temp ? TEMP_MODES[draft.temp] : null;
-  const backHref = parent ? draftHref(parent) : draft.date ? `#/today/${draft.date}` : '#/';
+  const backHref = parent ? draftHref(parent) : draft.date ? `#/today/${draft.date}` : '#/foods';
   const title = temp ? temp.title : editing ? 'تعديل أكلة' : parent ? 'أكلة جديدة' : 'إضافة أكلة';
   const dayLabel = draft.date && draft.date !== todayStr() ? esc(dateLabel(draft.date)) : 'اليوم';
   const showPublic = state.isAdmin && DB.remote && !temp;
@@ -1014,7 +1055,11 @@ function viewFood(id, query) {
     .filter((f) => !draft.isPublic || f.isPublic)
     .sort(byName);
 
-  const foods = [...state.foods].sort(byName);
+  // اختيار القسم + إضافة قسم جديد (عام إذا كانت الأكلة عامة)
+  const catChips = () => `
+    ${catsFor(draft.isPublic).map((c) => `
+      <label><input type="radio" name="category" value="${c.id}" ${draft.categoryId === c.id ? 'checked' : ''}><span>${esc(c.name)}</span></label>`).join('')}
+    <button type="button" class="chip-add" data-new-cat>${ICONS.plus} قسم جديد</button>`;
 
   let actions;
   if (temp) {
@@ -1040,7 +1085,7 @@ function viewFood(id, query) {
           <input name="name" type="text" ${temp ? '' : 'required'} placeholder="${temp ? esc(temp.name) : 'مثال: كوكو بوبس مع حليب'}" value="${esc(draft.name)}">
         </label>
 
-        <div class="qty-row">
+        <div class="qty-row" ${temp ? 'hidden' : ''}>
           <label class="field">
             <span class="field-label">الكمية</span>
             <input name="qty" type="text" inputmode="decimal" placeholder="100" value="${draft.qty}">
@@ -1058,35 +1103,32 @@ function viewFood(id, query) {
             <span>أكلة عامة — يشوفها كل المستخدمين</span>
           </label>` : ''}
 
-        ${draft.temp === 'combine' ? '' : `
-          <h2 class="section-title">القيم الغذائية</h2>
-          <p class="form-note" data-mode-note></p>
-          <div data-macros></div>
-          <p class="hint" data-hint aria-live="polite"></p>`}
+        ${temp ? '' : `
+          <fieldset class="segmented cat-picker">
+            <legend class="field-label">القسم</legend>
+            <div class="chips-wrap" data-cats>${catChips()}</div>
+            <div class="cat-new" data-cat-new hidden>
+              <input type="text" maxlength="40" placeholder="اسم القسم" data-cat-name aria-label="اسم القسم الجديد">
+              <button type="button" class="btn btn-secondary btn-sm" data-cat-save>إضافة</button>
+            </div>
+          </fieldset>`}
 
-        <h2 class="section-title">المكونات ${draft.temp === 'combine' ? '' : '<small class="subtle">(اختياري)</small>'}</h2>
-        <p class="form-note">${draft.temp === 'combine'
-          ? 'اختر الأكلات وكمياتها، وتُجمع قيمها في أكلة وحدة.'
-          : 'إذا كانت هذه الأكلة تتكون من أكلات أخرى أضفها هنا، وستُحسب القيم من مجموعها.'}</p>
-        <ul class="ing-rows" data-rows></ul>
-        <button type="button" class="add-card add-card-sm" data-add-row>
-          ${ICONS.plus}<span>إضافة مكون</span>
-        </button>
-        <a class="link-sm" href="#" data-new-child>المكون غير موجود؟ أنشئ أكلة جديدة</a>
+        <h2 class="section-title">القيم الغذائية</h2>
+        <p class="form-note" data-mode-note></p>
+        <div data-macros></div>
+        <p class="hint" data-hint aria-live="polite"></p>
 
-        ${draft.temp === 'combine' ? `
-          <h2 class="section-title">المجموع</h2>
-          <div data-macros></div>
-          <p class="form-note" data-mode-note hidden></p>
-          <p class="hint" data-hint hidden></p>` : ''}
+        ${temp ? '' : `
+          <h2 class="section-title">المكونات <small class="subtle">(اختياري)</small></h2>
+          <p class="form-note">إذا كانت هذه الأكلة تتكون من أكلات أخرى أضفها هنا، وستُحسب القيم من مجموعها.</p>
+          <ul class="ing-rows" data-rows></ul>
+          <button type="button" class="add-card add-card-sm" data-add-row>
+            ${ICONS.plus}<span>إضافة مكون</span>
+          </button>
+          <a class="link-sm" href="#" data-new-child>المكون غير موجود؟ أنشئ أكلة جديدة</a>`}
 
         <div class="form-actions">${actions}</div>
-      </form>
-
-      ${foods.length && !parent && !temp ? `
-        <h2 class="section-title">الأكلات المحفوظة</h2>
-        ${foods.length > 6 ? '<input type="search" class="list-search" placeholder="ابحث…" data-list-search aria-label="بحث في الأكلات">' : ''}
-        <ul class="saved-list" data-saved>${foods.map(foodListItem).join('')}</ul>` : ''}`,
+      </form>`,
 
     bind(root) {
       const form = $('form', root);
@@ -1096,7 +1138,9 @@ function viewFood(id, query) {
       const noteEl = $('[data-mode-note]', form);
 
       const syncQtyNote = () => {
-        if (draft.items.length) {
+        if (temp) {
+          noteEl.textContent = 'القيم للأكلة كاملة. اترك حقلاً واحداً فارغاً ليُحسب تلقائياً.';
+        } else if (draft.items.length) {
           noteEl.textContent = 'القيم محسوبة من المكونات أدناه.';
         } else {
           const q = draft.qty === '' ? '…' : draft.qty;
@@ -1107,8 +1151,41 @@ function viewFood(id, query) {
       form.elements.name.addEventListener('input', (ev) => { draft.name = ev.target.value; });
       form.elements.qty.addEventListener('input', (ev) => { draft.qty = ev.target.value.trim(); syncQtyNote(); });
       $$('input[name="unit"]', form).forEach((r) => r.addEventListener('change', () => { draft.unit = r.value; syncQtyNote(); }));
+      // القسم
+      const catsEl = $('[data-cats]', form);
+      const catNew = $('[data-cat-new]', form);
+      const renderCats = () => {
+        if (draft.categoryId && !catsFor(draft.isPublic).some((c) => c.id === draft.categoryId)) draft.categoryId = null;
+        catsEl.innerHTML = catChips();
+      };
+      catsEl?.addEventListener('change', (ev) => {
+        if (ev.target.name === 'category') draft.categoryId = ev.target.value;
+      });
+      catsEl?.addEventListener('click', (ev) => {
+        if (!ev.target.closest('[data-new-cat]')) return;
+        catNew.hidden = false;
+        $('[data-cat-name]', catNew).focus();
+      });
+      const saveCat = () => {
+        const inp = $('[data-cat-name]', catNew);
+        const name = inp.value.trim();
+        if (!name) { toast('اكتب اسم القسم'); inp.focus(); return; }
+        if (catsFor(draft.isPublic).some((c) => c.name === name)) { toast('القسم موجود'); return; }
+        const cat = addCategory(name, draft.isPublic);
+        draft.categoryId = cat.id;
+        inp.value = '';
+        catNew.hidden = true;
+        renderCats();
+        toast(`أُضيف قسم «${name}»${cat.isPublic ? ' (عام)' : ''}`);
+      };
+      $('[data-cat-save]', form)?.addEventListener('click', saveCat);
+      $('[data-cat-name]', form)?.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); saveCat(); }
+      });
+
       form.elements.isPublic?.addEventListener('change', (ev) => {
         draft.isPublic = ev.target.checked;
+        renderCats();
         renderRows();
         if (draft.isPublic && draft.items.some((i) => !findFood(i.foodId)?.isPublic)) {
           toast('الأكلة العامة لازم تكون كل مكوناتها عامة');
@@ -1119,7 +1196,7 @@ function viewFood(id, query) {
 
       // حقول الماكروز: محسوبة من المكونات إن وُجدت، وإلا تُدخل يدوياً
       const renderMacros = () => {
-        const fromItems = draft.items.length > 0 || draft.temp === 'combine';
+        const fromItems = draft.items.length > 0;
         macrosEl.innerHTML = macroFields(fromItems ? totals() : draft.direct, { disabled: fromItems });
         if (!fromItems) {
           $$('input', macrosEl).forEach((inp) => inp.addEventListener('input', () => {
@@ -1134,6 +1211,7 @@ function viewFood(id, query) {
         `<option value="${f.id}" ${f.id === selected ? 'selected' : ''}>${esc(f.name)}${f.isPublic && !draft.isPublic ? ' (عامة)' : ''}</option>`).join('');
 
       const renderRows = () => {
+        if (!rowsEl) { renderMacros(); return; } // أكلة لليوم فقط: بدون مكونات
         rowsEl.innerHTML = draft.items.map((item, idx) => {
           const info = draftItemInfo(item);
           const listed = selectable().some((f) => f.id === item.foodId);
@@ -1168,14 +1246,14 @@ function viewFood(id, query) {
         }
       };
 
-      rowsEl.addEventListener('change', (ev) => {
+      rowsEl?.addEventListener('change', (ev) => {
         if (!ev.target.matches('[data-ing]')) return;
         const item = draft.items[+ev.target.closest('.ing-row').dataset.idx];
         const f = findFood(ev.target.value);
         if (f) { item.foodId = f.id; item.amount = f.qty; delete item.snap; }
         renderRows();
       });
-      rowsEl.addEventListener('input', (ev) => {
+      rowsEl?.addEventListener('input', (ev) => {
         if (!ev.target.matches('[data-amount]')) return;
         const row = ev.target.closest('.ing-row');
         const item = draft.items[+row.dataset.idx];
@@ -1185,7 +1263,7 @@ function viewFood(id, query) {
         $('.ing-macros', row).innerHTML = info ? macroInline(info.macros) : '';
         renderMacros();
       });
-      rowsEl.addEventListener('click', (ev) => {
+      rowsEl?.addEventListener('click', (ev) => {
         const btn = ev.target.closest('[data-remove-row]');
         if (!btn) return;
         draft.items.splice(+btn.closest('.ing-row').dataset.idx, 1);
@@ -1211,14 +1289,10 @@ function viewFood(id, query) {
         return true;
       };
 
-      $('[data-add-row]', form).addEventListener('click', addRow);
-      $('[data-new-child]', form).addEventListener('click', (ev) => { ev.preventDefault(); startChild(); });
+      $('[data-add-row]', form)?.addEventListener('click', addRow);
+      $('[data-new-child]', form)?.addEventListener('click', (ev) => { ev.preventDefault(); startChild(); });
 
       renderRows();
-      if (draft.autoRow) {
-        draft.autoRow = false;
-        if (state.foods.length) addRow();
-      }
 
       form.addEventListener('submit', (ev) => {
         ev.preventDefault();
@@ -1241,9 +1315,6 @@ function viewFood(id, query) {
           }
           items = infos;
           macros = sumItems(items);
-        } else if (draft.temp === 'combine') {
-          toast('أضف أكلة واحدة على الأقل');
-          return;
         } else {
           const r = solveMissing(readMacroFields(form));
           if (!r.ok) { toast(r.error); return; }
@@ -1262,10 +1333,11 @@ function viewFood(id, query) {
 
         const isNew = !editing;
         let food = editing;
+        const categoryId = draft.categoryId;
         if (food) {
-          Object.assign(food, { name, qty, unit, items, macros, isPublic: draft.isPublic });
+          Object.assign(food, { name, qty, unit, items, macros, isPublic: draft.isPublic, categoryId });
         } else {
-          food = { id: uid(), ownerId: DB.user?.id || null, isPublic: draft.isPublic, name, qty, unit, items, macros };
+          food = { id: uid(), ownerId: DB.user?.id || null, isPublic: draft.isPublic, categoryId, name, qty, unit, items, macros };
           state.foods.push(food);
         }
         const dependents = recomputeFoods().filter((f) => f.id !== food.id);
@@ -1284,19 +1356,55 @@ function viewFood(id, query) {
           location.hash = target === todayStr() ? '#/today' : `#/today/${target}`;
         } else {
           toast('تم حفظ الأكلة');
-          location.hash = '#/food';
+          location.hash = '#/foods';
         }
       });
+    },
+  };
+}
 
-      // قائمة الأكلات المحفوظة
-      const savedEl = $('[data-saved]', root);
-      $('[data-list-search]', root)?.addEventListener('input', (ev) => {
-        const q = ev.target.value.trim();
-        $$('.saved-item', savedEl).forEach((li) => {
-          li.hidden = q && !$('strong', li).textContent.includes(q);
-        });
-      });
-      savedEl?.addEventListener('click', (ev) => {
+/* ---------- قائمة الأكلات ---------- */
+
+function viewFoods() {
+  const editableCats = sortedCats().filter(canEditCat);
+  return {
+    title: 'قائمة الأكلات',
+    html: `
+      ${topBar('قائمة الأكلات')}
+      <a class="add-card" href="#/food">${ICONS.plus}<span>إضافة أكلة</span></a>
+      ${filterBar()}
+      <ul class="saved-list" data-saved></ul>
+
+      <details class="card cats-manage">
+        <summary>الأقسام</summary>
+        <p class="form-note">${state.isAdmin
+          ? 'أقسامك الخاصة تظهر لك فقط. علّم «عام» عشان يظهر القسم للجميع.'
+          : 'أضف أقساماً خاصة لأكلاتك — تظهر لك فقط.'}</p>
+        <ul class="saved-list">
+          ${editableCats.map((c) => `
+            <li class="saved-item">
+              <div><strong>${esc(c.name)}</strong> ${c.isPublic ? '<span class="tag tag-pill tag-public">عام</span>' : ''}</div>
+              <button class="icon-btn icon-btn-sm danger" data-del-cat="${c.id}" aria-label="حذف قسم ${esc(c.name)}">${ICONS.trash}</button>
+            </li>`).join('') || '<li class="subtle">لا توجد أقسام مضافة.</li>'}
+        </ul>
+        <form class="cat-new" data-cat-form novalidate>
+          <input name="catName" type="text" maxlength="40" placeholder="اسم القسم" aria-label="اسم القسم الجديد">
+          <button class="btn btn-secondary btn-sm" type="submit">إضافة قسم</button>
+          ${state.isAdmin && DB.remote ? '<label class="check check-sm"><input type="checkbox" name="catPublic" checked><span>عام</span></label>' : ''}
+        </form>
+      </details>`,
+
+    bind(root) {
+      const listEl = $('[data-saved]', root);
+      const fill = () => {
+        const foods = filterFoods(state.foods).sort(byName);
+        listEl.innerHTML = foods.map(foodListItem).join('')
+          || `<li class="subtle">${state.foods.length ? 'لا توجد أكلات بهذا الفلتر.' : 'لا توجد أكلات محفوظة بعد.'}</li>`;
+      };
+      wireFilters(root, fill);
+      fill();
+
+      listEl.addEventListener('click', (ev) => {
         const btn = ev.target.closest('[data-delete]');
         if (!btn) return;
         const f = findFood(btn.dataset.delete);
@@ -1305,7 +1413,198 @@ function viewFood(id, query) {
         if (!confirm(`حذف «${f.name}»؟${note} لن تتأثر الأيام المسجّلة.`)) return;
         state.foods = state.foods.filter((x) => x.id !== f.id);
         persist(DB.deleteFood(f.id));
-        if (draft.editId === f.id) { drafts.delete(draft.key); location.hash = '#/food'; } else render();
+        fill();
+      });
+
+      const keepOpen = () => { render(); $('.cats-manage').open = true; };
+      $$('[data-del-cat]', root).forEach((btn) => btn.addEventListener('click', () => {
+        const cat = findCat(btn.dataset.delCat);
+        const n = state.foods.filter((f) => f.categoryId === cat.id).length;
+        if (!confirm(`حذف قسم «${cat.name}»؟${n ? ` أكلاته (${n}) تبقى بدون قسم.` : ''}`)) return;
+        deleteCategory(cat);
+        keepOpen();
+      }));
+      const catForm = $('[data-cat-form]', root);
+      catForm.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const name = catForm.elements.catName.value.trim();
+        if (!name) { toast('اكتب اسم القسم'); return; }
+        const isPublic = Boolean(catForm.elements.catPublic?.checked);
+        if (catsFor(isPublic).some((c) => c.name === name)) { toast('القسم موجود'); return; }
+        addCategory(name, isPublic);
+        toast(`أُضيف قسم «${name}»`);
+        keepOpen();
+      });
+    },
+  };
+}
+
+/* ---------- إضافة أكلات لليوم (اختيار متعدد) ---------- */
+
+const ORDINALS = ['الأولى', 'الثانية', 'الثالثة', 'الرابعة', 'الخامسة', 'السادسة', 'السابعة', 'الثامنة', 'التاسعة', 'العاشرة'];
+const mealName = (n) => `الوجبة ${ORDINALS[n - 1] || n}`;
+
+/** نسخة سجل من أكلة محفوظة بكمية معينة (المكونات تتغير بنفس النسبة) */
+function snapshotFromFood(food, amount) {
+  const base = { amount: food.qty, macros: { ...food.macros } };
+  const factor = food.qty ? amount / food.qty : 0;
+  const items = food.items.map((i) => {
+    const a = round(i.amount * factor);
+    return { ...clone(i), amount: a, base: { amount: i.amount, macros: { ...i.macros } }, macros: scaleFromBase({ amount: i.amount, macros: i.macros }, a) };
+  });
+  return {
+    v: 2, foodId: food.id, name: food.name, unit: food.unit, amount, base, items,
+    macros: items.length ? sumItems(items) : scaleFromBase(base, amount),
+  };
+}
+
+// الاختيار يبقى لو المستخدم راح ينشئ أكلة جديدة ورجع
+let addSel = { date: null, picked: new Map(), name: null }; // picked: foodId → الكمية
+
+function viewAdd(date) {
+  if (addSel.date !== date) addSel = { date, picked: new Map(), name: null };
+  [...addSel.picked.keys()].forEach((id) => { if (!findFood(id)) addSel.picked.delete(id); });
+  const backHref = date === todayStr() ? '#/today' : `#/today/${date}`;
+  const dayLabel = date === todayStr() ? 'اليوم' : esc(dateLabel(date));
+  const defaultName = mealName((state.log[date] || []).length + 1);
+
+  return {
+    title: 'إضافة أكلة',
+    html: `
+      ${topBar('إضافة أكلة', { back: backHref })}
+      <p class="form-note">اختر أكلة أو أكثر. لو اخترت أكثر من وحدة تندمج في وجبة وحدة.</p>
+      ${filterBar()}
+      <ul class="picker-list add-list" data-list></ul>
+      <a class="btn btn-secondary picker-new" href="#/food?date=${date}">${ICONS.plus} أكلة جديدة (تُحفظ)</a>
+
+      <section class="card add-tray" data-tray hidden>
+        <ul class="ing-rows" data-picked></ul>
+        <label class="field" data-name-field>
+          <span class="field-label">اسم الوجبة</span>
+          <input type="text" maxlength="120" data-meal-name placeholder="${esc(defaultName)}">
+        </label>
+        <div data-total></div>
+        <button class="btn btn-primary" type="button" data-add></button>
+      </section>`,
+
+    bind(root) {
+      const listEl = $('[data-list]', root);
+      const tray = $('[data-tray]', root);
+      const pickedEl = $('[data-picked]', root);
+      const nameInp = $('[data-meal-name]', root);
+      nameInp.value = addSel.name ?? '';
+      nameInp.addEventListener('input', () => { addSel.name = nameInp.value; });
+
+      const row = (f, uses = 0) => {
+        const on = addSel.picked.has(f.id);
+        return `
+          <li><button class="picker-item ${on ? 'is-picked' : ''}" data-food="${f.id}" aria-pressed="${on}">
+            <span class="pick-check" aria-hidden="true">${on ? ICONS.check : ''}</span>
+            <span class="pick-body">
+              <strong>${esc(f.name)} <span class="subtle">${fmt(f.qty)} ${esc(f.unit)}</span> ${catBadge(f)} ${publicBadge(f)}</strong>
+              <span class="inline-macros">${macroInline(f.macros)}${uses ? `<span>· ${uses} مرات</span>` : ''}</span>
+            </span>
+          </button></li>`;
+      };
+
+      const fillList = () => {
+        const foods = filterFoods(state.foods).sort(byName);
+        if (!foods.length) {
+          listEl.innerHTML = `<li class="subtle">${state.foods.length ? 'لا توجد نتائج' : 'لا توجد أكلات محفوظة بعد.'}</li>`;
+          return;
+        }
+        const usage = foodUsage();
+        const filtered = foodFilter.q || foodFilter.cat !== 'all' || foodFilter.scope !== 'all';
+        const top = filtered ? [] : foods
+          .filter((f) => usage.get(f.id) >= 2)
+          .sort((a, b) => usage.get(b.id) - usage.get(a.id))
+          .slice(0, 5);
+        const topIds = new Set(top.map((f) => f.id));
+        listEl.innerHTML = top.length
+          ? `<li class="picker-group">الأكثر استخداماً</li>
+             ${top.map((f) => row(f, usage.get(f.id))).join('')}
+             <li class="picker-group">كل الأكلات</li>
+             ${foods.filter((f) => !topIds.has(f.id)).map((f) => row(f)).join('')}`
+          : foods.map((f) => row(f)).join('');
+      };
+
+      const snaps = () => [...addSel.picked].map(([id, amount]) => snapshotFromFood(findFood(id), amount));
+
+      const fillTotal = () => {
+        const n = addSel.picked.size;
+        $('[data-total]', root).innerHTML = macroRow(sumEntries(snaps()));
+        $('[data-add]', root).textContent = n > 1 ? `إضافة الوجبة (${n} أكلات) إلى ${dayLabel}` : `إضافة إلى ${dayLabel}`;
+      };
+
+      const fillTray = () => {
+        const n = addSel.picked.size;
+        tray.hidden = !n;
+        $('[data-name-field]', root).hidden = n < 2;
+        pickedEl.innerHTML = [...addSel.picked].map(([id, amount]) => {
+          const f = findFood(id);
+          return `
+            <li class="ing-row" data-id="${id}">
+              <span class="ing-name"><strong>${esc(f.name)}</strong></span>
+              <label class="field ing-amount">
+                <span class="sr-only">كمية ${esc(f.name)}</span>
+                <input type="text" inputmode="decimal" value="${fmt(amount)}" data-amount>
+                <span class="unit">${esc(f.unit)}</span>
+              </label>
+              <button type="button" class="icon-btn icon-btn-sm danger" data-unpick aria-label="إزالة ${esc(f.name)}">${ICONS.close}</button>
+              <div class="inline-macros ing-macros">${macroInline(snapshotFromFood(f, amount).macros)}</div>
+            </li>`;
+        }).join('');
+        fillTotal();
+      };
+
+      wireFilters(root, fillList);
+      fillList();
+      fillTray();
+
+      listEl.addEventListener('click', (ev) => {
+        const btn = ev.target.closest('[data-food]');
+        if (!btn) return;
+        const f = findFood(btn.dataset.food);
+        if (addSel.picked.has(f.id)) addSel.picked.delete(f.id);
+        else addSel.picked.set(f.id, f.qty);
+        fillList();
+        fillTray();
+      });
+
+      pickedEl.addEventListener('input', (ev) => {
+        if (!ev.target.matches('[data-amount]')) return;
+        const li = ev.target.closest('.ing-row');
+        const n = readNum(ev.target);
+        addSel.picked.set(li.dataset.id, n == null || isNaN(n) ? 0 : n);
+        $('.ing-macros', li).innerHTML = macroInline(snapshotFromFood(findFood(li.dataset.id), addSel.picked.get(li.dataset.id)).macros);
+        fillTotal();
+      });
+      pickedEl.addEventListener('click', (ev) => {
+        const btn = ev.target.closest('[data-unpick]');
+        if (!btn) return;
+        addSel.picked.delete(btn.closest('.ing-row').dataset.id);
+        fillList();
+        fillTray();
+      });
+
+      $('[data-add]', root).addEventListener('click', () => {
+        const list = snaps();
+        if (list.some((s) => !s.amount)) { toast('أدخل كمية لكل أكلة'); return; }
+        let snap;
+        if (list.length === 1) {
+          snap = list[0];
+        } else {
+          // دمج: وجبة لليوم فقط مكوناتها الأكلات المختارة
+          const items = list.map((s) => ({
+            foodId: s.foodId, name: s.name, unit: s.unit, amount: s.amount, base: s.base, macros: s.macros,
+          }));
+          const name = nameInp.value.trim() || defaultName;
+          snap = { v: 2, foodId: null, name, unit: 'حصة', amount: 1, base: { amount: 1, macros: sumItems(items) }, items, macros: sumItems(items) };
+        }
+        addSnapshotToDay(date, snap);
+        addSel = { date: null, picked: new Map(), name: null };
+        toast(`أُضيفت ${snap.name}`);
+        location.hash = backHref;
       });
     },
   };
@@ -1687,7 +1986,7 @@ function viewSettings() {
       });
 
       $('[data-export]', root).addEventListener('click', () => {
-        const own = { settings: state.settings, foods: state.foods.filter(canEdit), log: state.log, templates: state.templates, weights: state.weights };
+        const own = { settings: state.settings, foods: state.foods.filter(canEdit), log: state.log, templates: state.templates, weights: state.weights, categories: state.categories.filter(canEditCat) };
         const blob = new Blob([JSON.stringify(own, null, 2)], { type: 'application/json' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
@@ -1710,6 +2009,7 @@ function viewSettings() {
           state.log = data.log || {};
           state.templates = Array.isArray(data.templates) ? data.templates : [];
           state.weights = data.weights && typeof data.weights === 'object' ? data.weights : {};
+          state.categories = [...MAIN_CATEGORIES, ...(Array.isArray(data.categories) ? data.categories.filter((c) => !c.isPublic) : [])];
           await persist(DB.replaceAll());
           applyTheme();
           render();
@@ -1728,6 +2028,7 @@ function viewSettings() {
         state.log = {};
         state.templates = [];
         state.weights = {};
+        state.categories = state.categories.filter((c) => c.isPublic);
         state.settings = clone(DEFAULT_STATE.settings);
         applyTheme();
         render();
@@ -1998,6 +2299,8 @@ function render() {
         view = viewToday(isValidYmd(parts[1]) ? parts[1] : todayStr());
         break;
       case 'food':      view = viewFood(parts[1], query); break;
+      case 'foods':     view = viewFoods(); break;
+      case 'add':       view = viewAdd(isValidYmd(parts[1]) ? parts[1] : todayStr()); break;
       case 'calendar':  view = viewCalendar(); break;
       case 'weight':    view = viewWeight(); break;
       case 'settings':  view = viewSettings(); break;
