@@ -1550,6 +1550,21 @@ function viewWeight() {
   };
 }
 
+/* ---------- التثبيت كتطبيق (PWA) ---------- */
+
+let installPrompt = null; // يوفره المتصفح (أندرويد/كروم) لما يكون الموقع قابلاً للتثبيت
+window.addEventListener('beforeinstallprompt', (ev) => {
+  ev.preventDefault();
+  installPrompt = ev;
+  $('[data-install-wrap]')?.removeAttribute('hidden');
+  $('[data-install-help]')?.setAttribute('hidden', '');
+});
+window.addEventListener('appinstalled', () => {
+  installPrompt = null;
+  toast('تم تثبيت التطبيق');
+});
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
 /* ---------- الإعدادات ---------- */
 
 function viewSettings() {
@@ -1600,6 +1615,19 @@ function viewSettings() {
         </div>
       </section>
 
+      ${isStandalone() ? '' : `
+        <section class="card form">
+          <h2 class="section-title">التطبيق</h2>
+          <p class="form-note">ثبّت الموقع على جوالك ويفتح مثل التطبيق، بأيقونة على الشاشة الرئيسية.</p>
+          <div data-install-wrap ${installPrompt ? '' : 'hidden'}>
+            <button class="btn btn-primary" type="button" data-install>تثبيت التطبيق</button>
+          </div>
+          <p class="form-note" data-install-help ${installPrompt ? 'hidden' : ''}>
+            في الآيفون: افتح الموقع في Safari ← زر المشاركة ← «إضافة إلى الشاشة الرئيسية».
+            وفي أندرويد: قائمة المتصفح ← «تثبيت التطبيق».
+          </p>
+        </section>`}
+
       <section class="card form">
         <h2 class="section-title">البيانات</h2>
         <p class="form-note">${DB.remote
@@ -1635,6 +1663,14 @@ function viewSettings() {
         applyTheme();
         persist(DB.saveSettings(state.settings));
       }));
+
+      $('[data-install]', root)?.addEventListener('click', async () => {
+        if (!installPrompt) return;
+        installPrompt.prompt();
+        await installPrompt.userChoice;
+        installPrompt = null;
+        render();
+      });
 
       $('[data-signout]', root)?.addEventListener('click', async () => {
         try { await DB.signOut(); } catch (e) { toast(authErrorText(e)); return; }
@@ -1988,6 +2024,9 @@ window.addEventListener('hashchange', () => {
 async function boot() {
   applyTheme();
   render();
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch((e) => console.warn(e));
+  }
   try {
     await DB.init();
   } catch (e) {

@@ -979,4 +979,6 @@ input[inputmode="decimal"] { text-align: right; }
 .weight-chart circle { fill: var(--accent); }
 .weight-chart figcaption { display: flex; justify-content: space-between; gap: var(--space-2); margin-block-start: var(--space-1); font-size: 12px; color: var(--ink-muted); }
 
+[data-install-wrap][hidden], [data-install-help][hidden] { display: none; }
+
 .picker-group { font-size: 13px; font-weight: 700; color: var(--ink-muted); padding-block: var(--space-1) 0; }
