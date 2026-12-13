@@ -481,8 +481,21 @@ function setEntryItemAmount(entry, idx, amount) {
   entry.macros = sumItems(entry.items);
 }
 
-/** يغيّر كمية أكلة بسيطة مسجّلة */
+/**
+ * يغيّر كمية أكلة مسجّلة. للأكلة المركّبة تُضرب كل المكونات في نسبة التغيير
+ * (حصة → حصة ونص = كل مكون × 1.5)
+ */
 function setEntryAmount(entry, amount) {
+  if (entry.items.length) {
+    const old = entry.amount;
+    const ref = entry.base?.amount || 1;
+    entry.items.forEach((item, idx) => {
+      const a = old > 0 ? item.amount * amount / old : item.base.amount * amount / ref;
+      setEntryItemAmount(entry, idx, Math.round(a * 100) / 100);
+    });
+    entry.amount = amount;
+    return;
+  }
   entry.amount = amount;
   entry.macros = scaleFromBase(entry.base, amount);
 }
@@ -732,12 +745,11 @@ function viewToday(date) {
           <input class="entry-name" type="text" maxlength="120" value="${esc(e.name)}" data-entry-name aria-label="اسم الأكلة">
           ${e.foodId ? '' : '<span class="tag tag-pill tag-temp">لليوم فقط</span>'}
         </h3>
-        ${e.items.length ? '' : `
-          <label class="entry-item-amount entry-amount">
-            <span class="sr-only">كمية ${esc(e.name)}</span>
-            <input type="text" inputmode="decimal" value="${fmt(e.amount)}" data-entry-amount>
-            <span class="unit">${esc(e.unit)}</span>
-          </label>`}
+        <label class="entry-item-amount entry-amount">
+          <span class="sr-only">كمية ${esc(e.name)}${e.items.length ? ' (تُضرب فيها كل المكونات)' : ''}</span>
+          <input type="text" inputmode="decimal" value="${fmt(e.amount)}" data-entry-amount>
+          <span class="unit">${esc(e.unit)}</span>
+        </label>
         <button class="icon-btn icon-btn-sm danger" data-remove aria-label="حذف ${esc(e.name)}">${ICONS.trash}</button>
       </div>
       ${e.items.length ? `
