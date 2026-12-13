@@ -538,6 +538,8 @@ input[inputmode="decimal"] { text-align: right; }
 .add-card:hover { background: var(--accent-soft); }
 .add-card .icon { border: 2px solid currentColor; border-radius: var(--radius-full); padding: 2px; inline-size: 30px; block-size: 30px; }
 .add-card-sm { min-block-size: 56px; }
+.ing-add { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+.ing-add .add-card { margin: 0; }
 
 .temp-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
 .temp-actions .btn { padding-inline: var(--space-3); }

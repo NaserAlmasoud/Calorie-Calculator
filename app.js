@@ -1001,6 +1001,22 @@ function draftItemInfo(item) {
 
 const byName = (a, b) => a.name.localeCompare(b.name, 'ar');
 
+/**
+ * الأكلات المتاحة كمكونات: لا تحتوي الأكلة نفسها (منعاً للتكرار اللانهائي)،
+ * والأكلة العامة مكوناتها عامة فقط
+ */
+const ingSelectable = (draft) => state.foods
+  .filter((f) => f.id !== draft.editId && !(draft.editId && containsFood(f, draft.editId)))
+  .filter((f) => !draft.isPublic || f.isPublic);
+
+/** مكون خاص في أكلة عامة؟ (المكون اليدوي بلا foodId مسموح) */
+const hasPrivateItem = (draft) => draft.items.some((i) => i.foodId && !findFood(i.foodId)?.isPublic);
+
+/** عند إضافة أول مكون لأكلة بلا كمية، تصبح "1 حصة" */
+function defaultServing(draft) {
+  if (draft.qty === '') { draft.qty = '1'; draft.unit = 'حصة'; }
+}
+
 const publicBadge = (f) => (f.isPublic ? '<span class="tag tag-pill tag-public">عامة</span>' : '');
 
 function foodListItem(f) {
@@ -1047,13 +1063,6 @@ function viewFood(id, query) {
   const title = temp ? temp.title : editing ? 'تعديل أكلة' : parent ? 'أكلة جديدة' : 'إضافة أكلة';
   const dayLabel = draft.date && draft.date !== todayStr() ? esc(dateLabel(draft.date)) : 'اليوم';
   const showPublic = state.isAdmin && DB.remote && !temp;
-
-  // الأكلات المتاحة كمكونات: لا تحتوي الأكلة نفسها (منعاً للتكرار اللانهائي)،
-  // والأكلة العامة مكوناتها عامة فقط
-  const selectable = () => state.foods
-    .filter((f) => f.id !== draft.editId && !(draft.editId && containsFood(f, draft.editId)))
-    .filter((f) => !draft.isPublic || f.isPublic)
-    .sort(byName);
 
   // اختيار القسم + إضافة قسم جديد (عام إذا كانت الأكلة عامة)
   const catChips = () => `
@@ -1120,12 +1129,12 @@ function viewFood(id, query) {
 
         ${temp ? '' : `
           <h2 class="section-title">المكونات <small class="subtle">(اختياري)</small></h2>
-          <p class="form-note">إذا كانت هذه الأكلة تتكون من أكلات أخرى أضفها هنا، وستُحسب القيم من مجموعها.</p>
+          <p class="form-note">إذا كانت هذه الأكلة تتكون من مكونات أضفها هنا، وستُحسب القيم من مجموعها.</p>
           <ul class="ing-rows" data-rows></ul>
-          <button type="button" class="add-card add-card-sm" data-add-row>
-            ${ICONS.plus}<span>إضافة مكون</span>
-          </button>
-          <a class="link-sm" href="#" data-new-child>المكون غير موجود؟ أنشئ أكلة جديدة</a>`}
+          <div class="ing-add">
+            <a class="add-card add-card-sm" href="#/ing/${draft.key}">${ICONS.plus}<span>من أكلاتي</span></a>
+            <a class="add-card add-card-sm" href="#/ing/${draft.key}/manual">${ICONS.plus}<span>إدخال يدوي</span></a>
+          </div>`}
 
         <div class="form-actions">${actions}</div>
       </form>`,
@@ -1187,7 +1196,7 @@ function viewFood(id, query) {
         draft.isPublic = ev.target.checked;
         renderCats();
         renderRows();
-        if (draft.isPublic && draft.items.some((i) => !findFood(i.foodId)?.isPublic)) {
+        if (draft.isPublic && hasPrivateItem(draft)) {
           toast('الأكلة العامة لازم تكون كل مكوناتها عامة');
         }
       });
@@ -1207,23 +1216,18 @@ function viewFood(id, query) {
         wireSolver(form, hintEl);
       };
 
-      const options = (selected) => selectable().map((f) =>
-        `<option value="${f.id}" ${f.id === selected ? 'selected' : ''}>${esc(f.name)}${f.isPublic && !draft.isPublic ? ' (عامة)' : ''}</option>`).join('');
-
       const renderRows = () => {
         if (!rowsEl) { renderMacros(); return; } // أكلة لليوم فقط: بدون مكونات
+        const allowed = new Set(ingSelectable(draft).map((f) => f.id));
         rowsEl.innerHTML = draft.items.map((item, idx) => {
           const info = draftItemInfo(item);
-          const listed = selectable().some((f) => f.id === item.foodId);
+          let tag = '';
+          if (!item.foodId) tag = '<span class="tag tag-pill">يدوي</span>';
+          else if (!findFood(item.foodId)) tag = '<span class="tag tag-pill">محذوفة</span>';
+          else if (!allowed.has(item.foodId)) tag = '<span class="tag tag-pill">غير متاحة هنا</span>';
           return `
             <li class="ing-row" data-idx="${idx}">
-              <label class="field ing-name">
-                <span class="sr-only">المكون</span>
-                <select data-ing>
-                  ${!listed && info ? `<option value="" selected>${esc(info.name)} (${findFood(item.foodId) ? 'غير متاحة هنا' : 'محذوفة'})</option>` : ''}
-                  ${options(item.foodId)}
-                </select>
-              </label>
+              <span class="ing-name"><strong>${esc(info?.name || '')}</strong> ${tag}</span>
               <label class="field ing-amount">
                 <span class="sr-only">الكمية</span>
                 <input type="text" inputmode="decimal" value="${item.amount ?? ''}" data-amount>
@@ -1236,23 +1240,6 @@ function viewFood(id, query) {
         renderMacros();
       };
 
-      // عند إضافة أول مكون لأكلة بلا كمية، تصبح "1 حصة"
-      const defaultServing = () => {
-        if (draft.qty === '') {
-          draft.qty = '1';
-          draft.unit = 'حصة';
-          form.elements.qty.value = '1';
-          $('input[name="unit"][value="حصة"]', form).checked = true;
-        }
-      };
-
-      rowsEl?.addEventListener('change', (ev) => {
-        if (!ev.target.matches('[data-ing]')) return;
-        const item = draft.items[+ev.target.closest('.ing-row').dataset.idx];
-        const f = findFood(ev.target.value);
-        if (f) { item.foodId = f.id; item.amount = f.qty; delete item.snap; }
-        renderRows();
-      });
       rowsEl?.addEventListener('input', (ev) => {
         if (!ev.target.matches('[data-amount]')) return;
         const row = ev.target.closest('.ing-row');
@@ -1269,28 +1256,6 @@ function viewFood(id, query) {
         draft.items.splice(+btn.closest('.ing-row').dataset.idx, 1);
         renderRows();
       });
-
-      const startChild = () => {
-        const child = newFoodDraft(null, { parentKey: draft.key, isPublic: draft.isPublic });
-        location.hash = draftHref(child);
-      };
-
-      const addRow = () => {
-        const list = selectable();
-        if (!list.length) {
-          toast('لا توجد أكلات محفوظة بعد — أنشئ المكون أولاً');
-          startChild();
-          return false;
-        }
-        defaultServing();
-        draft.items.push({ foodId: list[0].id, amount: list[0].qty });
-        renderRows();
-        $$('[data-ing]', rowsEl).pop()?.focus();
-        return true;
-      };
-
-      $('[data-add-row]', form)?.addEventListener('click', addRow);
-      $('[data-new-child]', form)?.addEventListener('click', (ev) => { ev.preventDefault(); startChild(); });
 
       renderRows();
 
@@ -1309,7 +1274,7 @@ function viewFood(id, query) {
         if (draft.items.length) {
           const infos = draft.items.map(draftItemInfo).filter(Boolean);
           if (infos.some((i) => !i.amount)) { toast('أدخل كمية لكل مكون'); return; }
-          if (draft.isPublic && !temp && draft.items.some((i) => !findFood(i.foodId)?.isPublic)) {
+          if (draft.isPublic && !temp && hasPrivateItem(draft)) {
             toast('الأكلة العامة لازم تكون كل مكوناتها عامة');
             return;
           }
@@ -1345,7 +1310,7 @@ function viewFood(id, query) {
         persistFood(food, isNew, dependents);
 
         if (parent) {
-          if (parent.qty === '') { parent.qty = '1'; parent.unit = 'حصة'; }
+          defaultServing(parent);
           parent.items.push({ foodId: food.id, amount: food.qty });
           toast(`حُفظت ${name} وأُضيفت كمكون`);
           location.hash = draftHref(parent);
@@ -1358,6 +1323,174 @@ function viewFood(id, query) {
           toast('تم حفظ الأكلة');
           location.hash = '#/foods';
         }
+      });
+    },
+  };
+}
+
+/* ---------- إضافة مكون: من الأكلات المحفوظة أو إدخال يدوي ---------- */
+
+let ingSel = { key: null, picked: new Map() }; // picked: foodId → الكمية
+
+function viewIng(key, mode) {
+  const draft = drafts.get(key);
+  if (!draft || draft.temp) {
+    history.replaceState(null, '', '#/foods');
+    return viewFoods();
+  }
+  const backHref = draftHref(draft);
+  const forName = draft.name ? ` — ${esc(draft.name)}` : '';
+
+  if (mode === 'manual') {
+    return {
+      title: 'مكون يدوي',
+      html: `
+        ${topBar('مكون يدوي', { back: backHref })}
+        <p class="form-note">يُضاف كمكون في هذه الأكلة${forName} فقط، ولا يُحفظ في أكلاتك.</p>
+        <form class="card form" novalidate>
+          <label class="field">
+            <span class="field-label">اسم المكون</span>
+            <input name="name" type="text" maxlength="120" required placeholder="مثال: صوص">
+          </label>
+          <h2 class="section-title">القيم الغذائية</h2>
+          <p class="form-note">القيم للمكون كامل. اترك حقلاً واحداً فارغاً ليُحسب تلقائياً.</p>
+          ${macroFields()}
+          <p class="hint" data-hint aria-live="polite"></p>
+          <div class="form-actions"><button class="btn btn-primary" type="submit">إضافة المكون</button></div>
+        </form>`,
+      bind(root) {
+        const form = $('form', root);
+        wireSolver(form, $('[data-hint]', form));
+        form.elements.name.focus();
+        form.addEventListener('submit', (ev) => {
+          ev.preventDefault();
+          const name = form.elements.name.value.trim();
+          if (!name) { toast('أدخل اسم المكون'); form.elements.name.focus(); return; }
+          const r = solveMissing(readMacroFields(form));
+          if (!r.ok) { toast(r.error); return; }
+          defaultServing(draft);
+          draft.items.push({
+            foodId: null, amount: 1,
+            snap: { foodId: null, name, unit: 'حصة', amount: 1, macros: r.values },
+          });
+          toast(`أُضيف ${name}`);
+          location.hash = backHref;
+        });
+      },
+    };
+  }
+
+  if (ingSel.key !== key) ingSel = { key, picked: new Map() };
+  const allowed = ingSelectable(draft);
+  const allowedIds = new Set(allowed.map((f) => f.id));
+  [...ingSel.picked.keys()].forEach((id) => { if (!allowedIds.has(id)) ingSel.picked.delete(id); });
+  const inDraft = new Set(draft.items.map((i) => i.foodId));
+
+  return {
+    title: 'إضافة مكون',
+    html: `
+      ${topBar('إضافة مكون', { back: backHref })}
+      <p class="form-note">اختر مكوناً أو أكثر${forName}.</p>
+      ${filterBar()}
+      <ul class="picker-list add-list" data-list></ul>
+      <a class="btn btn-secondary picker-new" href="#" data-new-child>${ICONS.plus} المكون غير موجود؟ أنشئ أكلة جديدة</a>
+
+      <section class="card add-tray" data-tray hidden>
+        <ul class="ing-rows" data-picked></ul>
+        <div data-total></div>
+        <button class="btn btn-primary" type="button" data-add></button>
+      </section>`,
+
+    bind(root) {
+      const listEl = $('[data-list]', root);
+      const tray = $('[data-tray]', root);
+      const pickedEl = $('[data-picked]', root);
+      const info = (id, amount) => itemFromFood(findFood(id), amount);
+
+      const fillList = () => {
+        const foods = filterFoods(allowed).sort(byName);
+        listEl.innerHTML = foods.length ? foods.map((f) => {
+          const on = ingSel.picked.has(f.id);
+          return `
+            <li><button class="picker-item ${on ? 'is-picked' : ''}" data-food="${f.id}" aria-pressed="${on}">
+              <span class="pick-check" aria-hidden="true">${on ? ICONS.check : ''}</span>
+              <span class="pick-body">
+                <strong>${esc(f.name)} <span class="subtle">${fmt(f.qty)} ${esc(f.unit)}</span> ${catBadge(f)} ${publicBadge(f)}
+                  ${inDraft.has(f.id) ? '<span class="tag tag-pill">مضاف</span>' : ''}</strong>
+                <span class="inline-macros">${macroInline(f.macros)}</span>
+              </span>
+            </button></li>`;
+        }).join('') : `<li class="subtle">${allowed.length ? 'لا توجد نتائج' : 'لا توجد أكلات متاحة كمكونات بعد.'}</li>`;
+      };
+
+      const fillTotal = () => {
+        const list = [...ingSel.picked].map(([id, a]) => info(id, a));
+        $('[data-total]', root).innerHTML = macroRow(sumItems(list));
+        $('[data-add]', root).textContent = list.length > 1 ? `إضافة ${list.length} مكونات` : 'إضافة المكون';
+      };
+
+      const fillTray = () => {
+        tray.hidden = !ingSel.picked.size;
+        pickedEl.innerHTML = [...ingSel.picked].map(([id, amount]) => {
+          const f = findFood(id);
+          return `
+            <li class="ing-row" data-id="${id}">
+              <span class="ing-name"><strong>${esc(f.name)}</strong></span>
+              <label class="field ing-amount">
+                <span class="sr-only">كمية ${esc(f.name)}</span>
+                <input type="text" inputmode="decimal" value="${fmt(amount)}" data-amount>
+                <span class="unit">${esc(f.unit)}</span>
+              </label>
+              <button type="button" class="icon-btn icon-btn-sm danger" data-unpick aria-label="إزالة ${esc(f.name)}">${ICONS.close}</button>
+              <div class="inline-macros ing-macros">${macroInline(info(id, amount).macros)}</div>
+            </li>`;
+        }).join('');
+        fillTotal();
+      };
+
+      wireFilters(root, fillList);
+      fillList();
+      fillTray();
+
+      listEl.addEventListener('click', (ev) => {
+        const btn = ev.target.closest('[data-food]');
+        if (!btn) return;
+        const f = findFood(btn.dataset.food);
+        if (ingSel.picked.has(f.id)) ingSel.picked.delete(f.id);
+        else ingSel.picked.set(f.id, f.qty);
+        fillList();
+        fillTray();
+      });
+      pickedEl.addEventListener('input', (ev) => {
+        if (!ev.target.matches('[data-amount]')) return;
+        const li = ev.target.closest('.ing-row');
+        const n = readNum(ev.target);
+        ingSel.picked.set(li.dataset.id, n == null || isNaN(n) ? 0 : n);
+        $('.ing-macros', li).innerHTML = macroInline(info(li.dataset.id, ingSel.picked.get(li.dataset.id)).macros);
+        fillTotal();
+      });
+      pickedEl.addEventListener('click', (ev) => {
+        const btn = ev.target.closest('[data-unpick]');
+        if (!btn) return;
+        ingSel.picked.delete(btn.closest('.ing-row').dataset.id);
+        fillList();
+        fillTray();
+      });
+
+      $('[data-new-child]', root).addEventListener('click', (ev) => {
+        ev.preventDefault();
+        const child = newFoodDraft(null, { parentKey: draft.key, isPublic: draft.isPublic });
+        location.hash = draftHref(child);
+      });
+
+      $('[data-add]', root).addEventListener('click', () => {
+        if ([...ingSel.picked.values()].some((a) => !a)) { toast('أدخل كمية لكل مكون'); return; }
+        defaultServing(draft);
+        ingSel.picked.forEach((amount, foodId) => draft.items.push({ foodId, amount }));
+        const n = ingSel.picked.size;
+        ingSel = { key: null, picked: new Map() };
+        toast(n > 1 ? `أُضيفت ${n} مكونات` : 'أُضيف المكون');
+        location.hash = backHref;
       });
     },
   };
@@ -2300,6 +2433,7 @@ function render() {
         break;
       case 'food':      view = viewFood(parts[1], query); break;
       case 'foods':     view = viewFoods(); break;
+      case 'ing':       view = viewIng(parts[1], parts[2]); break;
       case 'add':       view = viewAdd(isValidYmd(parts[1]) ? parts[1] : todayStr()); break;
       case 'calendar':  view = viewCalendar(); break;
       case 'weight':    view = viewWeight(); break;

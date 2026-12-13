@@ -28,6 +28,7 @@ A static SPA with no build step and no server. The backend is **Supabase** (Post
 - `#/today[/YYYY-MM-DD]`
 - `#/foods` food list ("قائمة الأكلات" on Home): "إضافة أكلة" button, filters (category, public/private, search), category management
 - `#/food[/id]?d=draftKey&date=&temp=quick` food form; `temp=quick` = name + macros only, logged for the day without saving
+- `#/ing/<draftKey>[/manual]` add components to the food form's draft: pick saved foods (multi-select with amounts), or `manual` = name + macros, stored only inside the food (`foodId: null`, 1 حصة)
 - `#/add/YYYY-MM-DD` add-to-day page: multi-select. One food → logged under its name with the chosen amount; 2+ → merged into one `foodId:null` entry named "الوجبة <ordinal>" (editable before, and on the Today page after)
 - `#/calendar` (includes the last-7-days summary)
 - `#/weight`
