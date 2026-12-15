@@ -30,6 +30,9 @@ A static SPA with no build step and no server. The backend is **Supabase** (Post
 - `#/food[/id]?d=draftKey&date=&temp=quick` food form; `temp=quick` = name + macros only, logged for the day without saving
 - `#/ing/<draftKey>[/manual]` add components to the food form's draft: pick saved foods (multi-select with amounts), or `manual` = name + macros, stored only inside the food (`foodId: null`, 1 حصة)
 - `#/add/YYYY-MM-DD` add-to-day page: multi-select. One food → logged under its name with the chosen amount; 2+ → merged into one `foodId:null` entry named "الوجبة <ordinal>" (editable before, and on the Today page after)
+- `#/templates[?date=YYYY-MM-DD]` meal templates (Home tile under weight; Today links here with its date): list, apply to a chosen day (as planned), edit, delete, "حفظ أكلات اليوم كقالب"
+- `#/template/<id|new>[?from=YYYY-MM-DD]` template editor (name + meals with amounts). Meals are picked on `#/add/tpl` (each picked food becomes its own item). The draft lives in `tplDraft` while navigating.
+- `#/prep` meal prep ("تجهيز وجبات", Home tile under templates): the food form with `draft.prep`. Enter the whole batch (ingredients or direct macros) + number of portions; saves a food of `1 حصة` in category وجبة with item amounts and macros divided by the portions.
 - `#/calendar` (includes the last-7-days summary)
 - `#/weight`
 - `#/settings`
@@ -64,7 +67,7 @@ Auth uses the PKCE flow, so redirects come back as `?code=` and don't clash with
 - Deleting a category leaves its foods uncategorized (`on delete set null`).
 
 ### Meal template
-`{id, name, items:[log entry without id/planned]}`. Applying one adds its items as planned meals.
+`{id, name, items:[log entry without id/planned]}`. Applying one adds its items as planned meals. `DB.saveTemplate(t, isNew)` inserts or updates.
 
 ### Weight
 `{'YYYY-MM-DD': kg}`, one reading per day (upsert).

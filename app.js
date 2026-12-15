@@ -521,6 +521,8 @@ const ICONS = {
   check: svg('<path d="m5 12 5 5L20 7"/>', 'icon icon-sm'),
   template: svg('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>', 'icon icon-sm'),
   copy: svg('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>', 'icon icon-sm'),
+  templateLg: svg('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>'),
+  prep: svg('<path d="M4 10h16v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4z"/><path d="M2 10h20M9 6c0-1 .7-1.5.7-2.5M13 6c0-1 .7-1.5.7-2.5"/>'),
   scale: svg('<rect x="3" y="4" width="18" height="16" rx="4"/><path d="M8 10a4 4 0 0 1 8 0"/><path d="m12 10 1.5-2.5"/>'),
   flame: '🔥',
 };
@@ -721,6 +723,18 @@ function viewHome() {
             ${lastWeighDay ? `<strong>${fmt(state.weights[lastWeighDay])}</strong> كغ · ${esc(dateLabel(lastWeighDay))}` : 'سجّل وزنك وتابع تغيّره'}
           </p>
         </a>
+        <a class="card tile tile-wide tile-tpl" href="#/templates">
+          <span class="tile-icon">${ICONS.templateLg}</span>
+          <h2>القوالب</h2>
+          <p class="tile-figure">
+            ${state.templates.length ? `<strong>${state.templates.length}</strong> ${state.templates.length > 2 && state.templates.length < 11 ? 'قوالب' : 'قالب'} — أنشئ واحفظ ونزّل وجباتك` : 'أنشئ قوالب لوجباتك ونزّلها على يومك بضغطة'}
+          </p>
+        </a>
+        <a class="card tile tile-wide tile-prep" href="#/prep">
+          <span class="tile-icon">${ICONS.prep}</span>
+          <h2>تجهيز وجبات</h2>
+          <p class="tile-figure">اطبخ كمية وقسّمها على حصص</p>
+        </a>
       </div>`,
   };
 }
@@ -771,21 +785,6 @@ function viewToday(date) {
         ${e.foodId ? '' : `<button class="btn btn-ghost btn-sm" data-save-food>${ICONS.plus} حفظ في أكلاتي</button>`}
       </div>
     </article>`;
-
-  const templateItem = (tpl) => {
-    const kcal = sumEntries(tpl.items).kcal;
-    return `
-      <li class="saved-item">
-        <div>
-          <strong>${esc(tpl.name)}</strong>
-          <div class="inline-macros"><span>${tpl.items.length} أكلات</span><span>${fmt(kcal, 'kcal')} سعرة</span></div>
-        </div>
-        <div class="saved-actions">
-          <button class="btn btn-primary btn-sm" data-apply="${tpl.id}">إضافة</button>
-          <button class="icon-btn icon-btn-sm danger" data-del-tpl="${tpl.id}" aria-label="حذف القالب ${esc(tpl.name)}">${ICONS.trash}</button>
-        </div>
-      </li>`;
-  };
 
   return {
     title: isToday ? 'اليوم' : dateLabel(date),
@@ -838,27 +837,10 @@ function viewToday(date) {
             <button class="btn btn-secondary" type="button" data-copy-prev>
               ${ICONS.copy} كرر ${isToday ? 'أمس' : 'اليوم السابق'} (${prevEaten.length})
             </button>` : ''}
-          <button class="btn btn-secondary" type="button" data-open-templates>${ICONS.template} قوالب الوجبات</button>
+          <a class="btn btn-secondary" href="#/templates?date=${date}">${ICONS.template} قوالب الوجبات</a>
         </div>
         <p class="form-note center">«لليوم فقط» اسم وقيم تُسجَّل في هذا اليوم بدون ما تنحفظ في أكلاتك.</p>
       </div>
-
-      <dialog class="picker float" id="templates" aria-label="قوالب الوجبات">
-        <div class="picker-head">
-          <h2>قوالب الوجبات</h2>
-          <button class="icon-btn icon-btn-sm" data-close aria-label="إغلاق">${ICONS.close}</button>
-        </div>
-        <p class="form-note">القالب يضيف أكلاته لهذا اليوم كـ«مخطط لها»، وتأكد كل أكلة لما تاكلها.</p>
-        <ul class="picker-list" data-tpl-list></ul>
-        <form class="tpl-new" data-tpl-form novalidate>
-          <label class="field">
-            <span class="field-label">حفظ أكلات هذا اليوم كقالب</span>
-            <input name="tplName" type="text" maxlength="80" placeholder="مثال: يوم دوام" ${entries.length ? '' : 'disabled'}>
-          </label>
-          <button class="btn btn-secondary" type="submit" ${entries.length ? '' : 'disabled'}>حفظ القالب</button>
-          ${entries.length ? '' : '<p class="form-note">سجّل أكلات في هذا اليوم أولاً عشان تحفظها كقالب.</p>'}
-        </form>
-      </dialog>
 
       <a class="fab" href="#/" aria-label="العودة للرئيسية">${ICONS.back}</a>`,
 
@@ -915,49 +897,6 @@ function viewToday(date) {
         toast(`أُضيفت ${prevEaten.length} أكلات كمخطط لها — أكّد اللي تاكله`);
       });
 
-      // قوالب الوجبات
-      const tplDlg = $('#templates', root);
-      const tplList = $('[data-tpl-list]', tplDlg);
-      const tplForm = $('[data-tpl-form]', tplDlg);
-      const fillTemplates = () => {
-        tplList.innerHTML = state.templates.length
-          ? [...state.templates].sort(byName).map(templateItem).join('')
-          : '<li class="subtle">لا توجد قوالب بعد.</li>';
-      };
-      $('[data-open-templates]', root).addEventListener('click', () => {
-        fillTemplates();
-        tplDlg.showModal();
-      });
-      $('[data-close]', tplDlg).addEventListener('click', () => tplDlg.close());
-      tplDlg.addEventListener('click', (ev) => { if (ev.target === tplDlg) tplDlg.close(); });
-      tplList.addEventListener('click', (ev) => {
-        const apply = ev.target.closest('[data-apply]');
-        const del = ev.target.closest('[data-del-tpl]');
-        if (apply) {
-          const tpl = state.templates.find((x) => x.id === apply.dataset.apply);
-          tpl.items.forEach((snap) => addSnapshotToDay(date, snap, { planned: true }));
-          tplDlg.close();
-          render();
-          toast(`أُضيف قالب «${tpl.name}» — أكّد كل أكلة لما تاكلها`);
-        } else if (del) {
-          const tpl = state.templates.find((x) => x.id === del.dataset.delTpl);
-          if (!confirm(`حذف قالب «${tpl.name}»؟ الأيام اللي أُضيف لها ما تتأثر.`)) return;
-          state.templates = state.templates.filter((x) => x.id !== tpl.id);
-          fillTemplates();
-          persist(DB.deleteTemplate(tpl.id));
-        }
-      });
-      tplForm.addEventListener('submit', (ev) => {
-        ev.preventDefault();
-        const name = tplForm.elements.tplName.value.trim();
-        if (!name) { toast('اكتب اسم القالب'); tplForm.elements.tplName.focus(); return; }
-        const tpl = { id: uid(), name, items: entries.map(entrySnapshot) };
-        state.templates.push(tpl);
-        tplForm.reset();
-        fillTemplates();
-        toast(`حُفظ قالب «${name}»`);
-        persist(DB.saveTemplate(tpl));
-      });
 
     },
   };
@@ -978,15 +917,20 @@ function draftHref(d) {
   return `#/food${d.editId ? `/${d.editId}` : ''}?d=${d.key}`;
 }
 
-function newFoodDraft(food, { date = null, parentKey = null, temp = null, isPublic = false } = {}) {
+// تجهيز وجبات: مكونات الطبخة كاملة + عدد الحصص → أكلة «1 حصة» قيمها مقسومة
+const PREP_CATEGORY = MAIN_CATEGORIES[3].id; // وجبة
+
+function newFoodDraft(food, { date = null, parentKey = null, temp = null, isPublic = false, prep = false } = {}) {
   const d = {
+    prep,
+    portions: '',
     key: uid(),
     editId: food?.id || null,
     date,
     parentKey,
     temp,
     isPublic: food ? Boolean(food.isPublic) : isPublic,
-    categoryId: food?.categoryId || null,
+    categoryId: food?.categoryId || (prep ? PREP_CATEGORY : null),
     name: food?.name || '',
     qty: food?.qty ?? (temp ? '1' : ''),
     unit: food?.unit || (temp ? 'حصة' : 'غ'),
@@ -1065,14 +1009,15 @@ function viewFood(id, query) {
     if (food && !canEdit(food)) food = null; // أكلة عامة والمستخدم ليس مشرفاً
     const date = isValidYmd(query.get('date')) ? query.get('date') : null;
     const temp = date && TEMP_MODES[query.get('temp')] ? query.get('temp') : null;
-    draft = newFoodDraft(food, { date, temp });
+    draft = newFoodDraft(food, { date, temp, prep: !food && !temp && query.get('prep') === '1' });
     history.replaceState(null, '', draftHref(draft));
   }
   const editing = draft.editId ? findFood(draft.editId) : null;
   const parent = draft.parentKey ? drafts.get(draft.parentKey) : null;
   const temp = draft.temp ? TEMP_MODES[draft.temp] : null;
-  const backHref = parent ? draftHref(parent) : draft.date ? `#/today/${draft.date}` : '#/foods';
-  const title = temp ? temp.title : editing ? 'تعديل أكلة' : parent ? 'أكلة جديدة' : 'إضافة أكلة';
+  const prep = draft.prep;
+  const backHref = parent ? draftHref(parent) : draft.date ? `#/today/${draft.date}` : prep ? '#/' : '#/foods';
+  const title = temp ? temp.title : prep ? 'تجهيز وجبات' : editing ? 'تعديل أكلة' : parent ? 'أكلة جديدة' : 'إضافة أكلة';
   const dayLabel = draft.date && draft.date !== todayStr() ? esc(dateLabel(draft.date)) : 'اليوم';
   const showPublic = state.isAdmin && DB.remote && !temp;
 
@@ -1087,6 +1032,10 @@ function viewFood(id, query) {
     actions = `<button class="btn btn-primary" type="submit" value="temp">إضافة إلى ${dayLabel}</button>`;
   } else if (parent) {
     actions = '<button class="btn btn-primary" type="submit" value="save">حفظ وإضافتها كمكون</button>';
+  } else if (prep) {
+    actions = `
+      <button class="btn btn-primary" type="submit" value="save">حفظ الوجبة</button>
+      <button class="btn btn-secondary" type="submit" value="log">حفظ وإضافة حصة إلى اليوم</button>`;
   } else {
     actions = `
       <button class="btn btn-primary" type="submit" value="save">${editing ? 'حفظ التعديلات' : 'حفظ الأكلة'}</button>
@@ -1098,15 +1047,22 @@ function viewFood(id, query) {
     html: `
       ${topBar(title, { back: backHref })}
       ${temp ? `<p class="notice">لن تُحفظ في أكلاتك — تُسجَّل في ${dayLabel} فقط. تقدر تحفظها لاحقاً من صفحة اليوم.</p>` : ''}
+      ${prep ? '<p class="notice">أدخل مكونات الطبخة بكمياتها الكاملة وعدد الحصص. نقسّم القيم على الحصص ونضيف الوجبة لقائمة أكلاتك كـ«1 حصة».</p>' : ''}
       ${parent ? `<p class="form-note">ستُضاف هذه الأكلة كمكون في «${esc(parent.name || 'الأكلة السابقة')}» بعد حفظها.</p>` : ''}
 
       <form class="card form" novalidate>
         <label class="field">
           <span class="field-label">اسم الأكلة ${temp ? '<small>(اختياري)</small>' : ''}</span>
-          <input name="name" type="text" ${temp ? '' : 'required'} placeholder="${temp ? esc(temp.name) : 'مثال: كوكو بوبس مع حليب'}" value="${esc(draft.name)}">
+          <input name="name" type="text" ${temp ? '' : 'required'} placeholder="${temp ? esc(temp.name) : prep ? 'مثال: كبسة دجاج' : 'مثال: كوكو بوبس مع حليب'}" value="${esc(draft.name)}">
         </label>
 
-        <div class="qty-row" ${temp ? 'hidden' : ''}>
+        ${prep ? `
+          <label class="field">
+            <span class="field-label">عدد الحصص</span>
+            <input name="portions" type="text" inputmode="decimal" placeholder="4" value="${esc(draft.portions)}">
+          </label>` : ''}
+
+        <div class="qty-row" ${temp || prep ? 'hidden' : ''}>
           <label class="field">
             <span class="field-label">الكمية</span>
             <input name="qty" type="text" inputmode="decimal" placeholder="100" value="${draft.qty}">
@@ -1134,19 +1090,25 @@ function viewFood(id, query) {
             </div>
           </fieldset>`}
 
-        <h2 class="section-title">القيم الغذائية</h2>
+        <h2 class="section-title">القيم الغذائية${prep ? ' <small class="subtle">(للطبخة كاملة)</small>' : ''}</h2>
         <p class="form-note" data-mode-note></p>
         <div data-macros></div>
         <p class="hint" data-hint aria-live="polite"></p>
 
         ${temp ? '' : `
-          <h2 class="section-title">المكونات <small class="subtle">(اختياري)</small></h2>
-          <p class="form-note">إذا كانت هذه الأكلة تتكون من مكونات أضفها هنا، وستُحسب القيم من مجموعها.</p>
+          <h2 class="section-title">المكونات ${prep ? '' : '<small class="subtle">(اختياري)</small>'}</h2>
+          <p class="form-note">${prep ? 'بكمياتها الكاملة قبل التقسيم.' : 'إذا كانت هذه الأكلة تتكون من مكونات أضفها هنا، وستُحسب القيم من مجموعها.'}</p>
           <ul class="ing-rows" data-rows></ul>
           <div class="ing-add">
             <a class="add-card add-card-sm" href="#/ing/${draft.key}">${ICONS.plus}<span>من أكلاتي</span></a>
             <a class="add-card add-card-sm" href="#/ing/${draft.key}/manual">${ICONS.plus}<span>إدخال يدوي</span></a>
           </div>`}
+
+        ${prep ? `
+          <section class="prep-portion" aria-live="polite">
+            <h2 class="section-title">الحصة الواحدة</h2>
+            <div data-portion></div>
+          </section>` : ''}
 
         <div class="form-actions">${actions}</div>
       </form>`,
@@ -1159,7 +1121,11 @@ function viewFood(id, query) {
       const noteEl = $('[data-mode-note]', form);
 
       const syncQtyNote = () => {
-        if (temp) {
+        if (prep) {
+          noteEl.textContent = draft.items.length
+            ? 'محسوبة من المكونات أدناه.'
+            : 'أضف المكونات أدناه، أو أدخل قيم الطبخة كاملة مباشرة.';
+        } else if (temp) {
           noteEl.textContent = 'القيم للأكلة كاملة. اترك حقلاً واحداً فارغاً ليُحسب تلقائياً.';
         } else if (draft.items.length) {
           noteEl.textContent = 'القيم محسوبة من المكونات أدناه.';
@@ -1170,6 +1136,28 @@ function viewFood(id, query) {
       };
 
       form.elements.name.addEventListener('input', (ev) => { draft.name = ev.target.value; });
+
+      // تجهيز وجبات: معاينة قيم الحصة الواحدة
+      const portionEl = $('[data-portion]', form);
+      const portionCount = () => {
+        const n = readNum(form.elements.portions);
+        return n && !isNaN(n) ? n : null;
+      };
+      const syncPortion = () => {
+        if (!portionEl) return;
+        const n = portionCount();
+        let whole = null;
+        if (draft.items.length) whole = totals();
+        else {
+          const r = solveMissing(readMacroFields(form));
+          if (r.ok) whole = r.values;
+        }
+        portionEl.innerHTML = n && whole
+          ? macroRow(roundMacros(scaleMacros(whole, 1 / n)))
+          : '<p class="subtle">أدخل عدد الحصص والقيم عشان تشوف قيم الحصة.</p>';
+      };
+      form.elements.portions?.addEventListener('input', (ev) => { draft.portions = ev.target.value.trim(); syncPortion(); });
+      form.addEventListener('input', (ev) => { if (ev.target.closest('[data-macros]')) syncPortion(); });
       form.elements.qty.addEventListener('input', (ev) => { draft.qty = ev.target.value.trim(); syncQtyNote(); });
       $$('input[name="unit"]', form).forEach((r) => r.addEventListener('change', () => { draft.unit = r.value; syncQtyNote(); }));
       // القسم
@@ -1226,6 +1214,7 @@ function viewFood(id, query) {
         }
         syncQtyNote();
         wireSolver(form, hintEl);
+        syncPortion();
       };
 
       const renderRows = () => {
@@ -1276,10 +1265,12 @@ function viewFood(id, query) {
         const action = ev.submitter?.value || (draft.temp ? 'temp' : 'save');
         const name = form.elements.name.value.trim() || (temp ? temp.name : '');
         if (!name) { toast('أدخل اسم الأكلة'); form.elements.name.focus(); return; }
-        let qty = readNum(form.elements.qty);
+        let qty = prep ? 1 : readNum(form.elements.qty);
         if (qty == null && (draft.items.length || temp)) qty = 1;
         if (!qty || isNaN(qty)) { toast('أدخل كمية أكبر من صفر'); form.elements.qty.focus(); return; }
-        const unit = form.elements.unit.value;
+        const unit = prep ? 'حصة' : form.elements.unit.value;
+        const portions = prep ? portionCount() : 1;
+        if (!portions) { toast('أدخل عدد الحصص'); form.elements.portions.focus(); return; }
 
         let items = [];
         let macros;
@@ -1290,12 +1281,14 @@ function viewFood(id, query) {
             toast('الأكلة العامة لازم تكون كل مكوناتها عامة');
             return;
           }
-          items = infos;
+          items = portions === 1 ? infos : draft.items
+            .map((i) => draftItemInfo({ ...i, amount: Math.round((i.amount / portions) * 100) / 100 }))
+            .filter(Boolean);
           macros = sumItems(items);
         } else {
           const r = solveMissing(readMacroFields(form));
           if (!r.ok) { toast(r.error); return; }
-          macros = r.values;
+          macros = portions === 1 ? r.values : roundMacros(scaleMacros(r.values, 1 / portions));
         }
 
         // أكلة لليوم فقط: تُسجَّل ولا تُحفظ
@@ -1332,7 +1325,7 @@ function viewFood(id, query) {
           toast(`حُفظت ${name} وأُضيفت`);
           location.hash = target === todayStr() ? '#/today' : `#/today/${target}`;
         } else {
-          toast('تم حفظ الأكلة');
+          toast(prep ? `أُضيفت ${name} — الحصة ${fmt(macros.kcal, 'kcal')} سعرة` : 'تم حفظ الأكلة');
           location.hash = '#/foods';
         }
       });
@@ -1584,6 +1577,176 @@ function viewFoods() {
   };
 }
 
+/* ---------- قوالب الوجبات ---------- */
+
+// مسودة القالب تبقى أثناء الذهاب لصفحة اختيار الأكلات والعودة
+let tplDraft = null; // {key, editId, name, items}
+
+const tplHref = () => (tplDraft?.editId ? `#/template/${tplDraft.editId}` : '#/template/new');
+
+function viewTemplates(query) {
+  tplDraft = null; // العودة للقائمة تنهي أي مسودة
+  const fromDay = isValidYmd(query.get('date')) ? query.get('date') : null;
+  const date = fromDay || todayStr();
+  const back = fromDay ? (fromDay === todayStr() ? '#/today' : `#/today/${fromDay}`) : '#/';
+  const dayEntries = state.log[date] || [];
+  const dayWord = date === todayStr() ? 'اليوم' : dateLabel(date);
+  const list = [...state.templates].sort(byName);
+
+  const card = (tpl) => `
+    <article class="card tpl-card" data-id="${tpl.id}">
+      <div class="tpl-head">
+        <h3>${esc(tpl.name)}</h3>
+        <a class="icon-btn icon-btn-sm" href="#/template/${tpl.id}" aria-label="تعديل ${esc(tpl.name)}">${ICONS.edit}</a>
+        <button class="icon-btn icon-btn-sm danger" data-del aria-label="حذف ${esc(tpl.name)}">${ICONS.trash}</button>
+      </div>
+      <ul class="tpl-items">
+        ${tpl.items.map((i) => `
+          <li><span>${esc(i.name)}</span><span class="subtle">${fmt(i.amount)} ${esc(i.unit)} · ${fmt(i.macros.kcal, 'kcal')} سعرة</span></li>`).join('')}
+      </ul>
+      ${macroRow(sumEntries(tpl.items))}
+      <button class="btn btn-primary btn-sm" data-apply>${ICONS.plus} تنزيل على اليوم المختار</button>
+    </article>`;
+
+  return {
+    title: 'قوالب الوجبات',
+    html: `
+      ${topBar('قوالب الوجبات', { back })}
+      <p class="form-note">القالب مجموعة أكلات تنزّلها على يوم بضغطة. تنزل كـ«مخطط لها» وتأكد كل أكلة لما تاكلها.</p>
+
+      <div class="tpl-actions">
+        <a class="add-card" href="#/template/new">${ICONS.plus}<span>قالب جديد</span></a>
+        ${dayEntries.length ? `
+          <a class="btn btn-secondary" href="#/template/new?from=${date}">${ICONS.copy} حفظ أكلات ${esc(dayWord)} كقالب</a>` : ''}
+      </div>
+
+      ${list.length ? `
+        <label class="field tpl-day">
+          <span class="field-label">التنزيل على يوم</span>
+          <input type="date" value="${date}" data-day>
+        </label>
+        <div class="entries">${list.map(card).join('')}</div>`
+      : '<p class="subtle center">لا توجد قوالب بعد.</p>'}`,
+
+    bind(root) {
+      const dayInp = $('[data-day]', root);
+      $$('.tpl-card', root).forEach((el) => {
+        const tpl = state.templates.find((x) => x.id === el.dataset.id);
+        $('[data-apply]', el).addEventListener('click', () => {
+          const day = isValidYmd(dayInp?.value) ? dayInp.value : date;
+          tpl.items.forEach((snap) => addSnapshotToDay(day, snap, { planned: true }));
+          toast(`نزل قالب «${tpl.name}» — أكّد كل أكلة لما تاكلها`);
+          location.hash = day === todayStr() ? '#/today' : `#/today/${day}`;
+        });
+        $('[data-del]', el).addEventListener('click', () => {
+          if (!confirm(`حذف قالب «${tpl.name}»؟ الأيام اللي نزل عليها ما تتأثر.`)) return;
+          state.templates = state.templates.filter((x) => x.id !== tpl.id);
+          render();
+          toast('تم حذف القالب');
+          persist(DB.deleteTemplate(tpl.id));
+        });
+      });
+    },
+  };
+}
+
+function viewTemplate(id, query) {
+  const editing = id && id !== 'new' ? state.templates.find((x) => x.id === id) : null;
+  const key = editing ? editing.id : 'new';
+  if (!tplDraft || tplDraft.key !== key) {
+    const from = isValidYmd(query.get('from')) ? query.get('from') : null;
+    tplDraft = {
+      key,
+      editId: editing?.id || null,
+      name: editing?.name || '',
+      items: editing ? clone(editing.items) : (from ? (state.log[from] || []).map(entrySnapshot) : []),
+    };
+    if (from) history.replaceState(null, '', tplHref());
+  }
+  const d = tplDraft;
+  const title = editing ? 'تعديل قالب' : 'قالب جديد';
+
+  return {
+    title,
+    html: `
+      ${topBar(title, { back: '#/templates' })}
+      <form class="card form" novalidate>
+        <label class="field">
+          <span class="field-label">اسم القالب</span>
+          <input name="name" type="text" maxlength="80" required placeholder="مثال: يوم دوام" value="${esc(d.name)}">
+        </label>
+
+        <h2 class="section-title">الأكلات</h2>
+        <ul class="ing-rows" data-rows></ul>
+        <a class="add-card add-card-sm" href="#/add/tpl">${ICONS.plus}<span>إضافة أكلات</span></a>
+        <div data-total></div>
+
+        <div class="form-actions">
+          <button class="btn btn-primary" type="submit">${editing ? 'حفظ التعديلات' : 'حفظ القالب'}</button>
+        </div>
+      </form>`,
+
+    bind(root) {
+      const form = $('form', root);
+      const rowsEl = $('[data-rows]', root);
+      form.elements.name.addEventListener('input', (ev) => { d.name = ev.target.value; });
+
+      const fillTotal = () => {
+        $('[data-total]', root).innerHTML = d.items.length ? macroRow(sumEntries(d.items)) : '';
+      };
+      const fillRows = () => {
+        rowsEl.innerHTML = d.items.map((s, idx) => `
+          <li class="ing-row" data-idx="${idx}">
+            <span class="ing-name"><strong>${esc(s.name)}</strong></span>
+            <label class="field ing-amount">
+              <span class="sr-only">كمية ${esc(s.name)}</span>
+              <input type="text" inputmode="decimal" value="${fmt(s.amount)}" data-amount>
+              <span class="unit">${esc(s.unit)}</span>
+            </label>
+            <button type="button" class="icon-btn icon-btn-sm danger" data-remove aria-label="إزالة ${esc(s.name)}">${ICONS.close}</button>
+            <div class="inline-macros ing-macros">${macroInline(s.macros)}</div>
+          </li>`).join('') || '<li class="subtle">ما فيه أكلات بعد.</li>';
+        fillTotal();
+      };
+      fillRows();
+
+      rowsEl.addEventListener('change', (ev) => {
+        if (!ev.target.matches('[data-amount]')) return;
+        const li = ev.target.closest('.ing-row');
+        const snap = d.items[+li.dataset.idx];
+        const n = readNum(ev.target);
+        if (!n || isNaN(n)) { toast('أدخل كمية صحيحة'); ev.target.value = fmt(snap.amount); return; }
+        setEntryAmount(snap, n);
+        $('.ing-macros', li).innerHTML = macroInline(snap.macros);
+        fillTotal();
+      });
+      rowsEl.addEventListener('click', (ev) => {
+        if (!ev.target.closest('[data-remove]')) return;
+        d.items.splice(+ev.target.closest('.ing-row').dataset.idx, 1);
+        fillRows();
+      });
+
+      form.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const name = form.elements.name.value.trim();
+        if (!name) { toast('اكتب اسم القالب'); form.elements.name.focus(); return; }
+        if (!d.items.length) { toast('أضف أكلة وحدة على الأقل'); return; }
+        let tpl = editing;
+        if (tpl) {
+          Object.assign(tpl, { name, items: d.items });
+        } else {
+          tpl = { id: uid(), name, items: d.items };
+          state.templates.push(tpl);
+        }
+        tplDraft = null;
+        toast(`حُفظ قالب «${name}»`);
+        location.hash = '#/templates';
+        persist(DB.saveTemplate(tpl, !editing));
+      });
+    },
+  };
+}
+
 /* ---------- إضافة أكلات لليوم (اختيار متعدد) ---------- */
 
 const ORDINALS = ['الأولى', 'الثانية', 'الثالثة', 'الرابعة', 'الخامسة', 'السادسة', 'السابعة', 'الثامنة', 'التاسعة', 'العاشرة'];
@@ -1607,20 +1770,23 @@ function snapshotFromFood(food, amount) {
 let addSel = { date: null, picked: new Map(), name: null }; // picked: foodId → الكمية
 
 function viewAdd(date) {
+  // date = 'tpl': اختيار أكلات لمسودة قالب، كل أكلة تنضاف لحالها
+  const forTpl = date === 'tpl';
+  if (forTpl && !tplDraft) { history.replaceState(null, '', '#/templates'); return viewTemplates(new URLSearchParams()); }
   if (addSel.date !== date) addSel = { date, picked: new Map(), name: null };
   [...addSel.picked.keys()].forEach((id) => { if (!findFood(id)) addSel.picked.delete(id); });
-  const backHref = date === todayStr() ? '#/today' : `#/today/${date}`;
-  const dayLabel = date === todayStr() ? 'اليوم' : esc(dateLabel(date));
-  const defaultName = mealName((state.log[date] || []).length + 1);
+  const backHref = forTpl ? tplHref() : date === todayStr() ? '#/today' : `#/today/${date}`;
+  const dayLabel = forTpl ? 'القالب' : date === todayStr() ? 'اليوم' : esc(dateLabel(date));
+  const defaultName = mealName((forTpl ? 0 : (state.log[date] || []).length) + 1);
 
   return {
     title: 'إضافة أكلة',
     html: `
       ${topBar('إضافة أكلة', { back: backHref })}
-      <p class="form-note">اختر أكلة أو أكثر. لو اخترت أكثر من وحدة تندمج في وجبة وحدة.</p>
+      <p class="form-note">${forTpl ? 'اختر الأكلات اللي تبيها في القالب.' : 'اختر أكلة أو أكثر. لو اخترت أكثر من وحدة تندمج في وجبة وحدة.'}</p>
       ${filterBar()}
       <ul class="picker-list add-list" data-list></ul>
-      <a class="btn btn-secondary picker-new" href="#/food?date=${date}">${ICONS.plus} أكلة جديدة (تُحفظ)</a>
+      ${forTpl ? '' : `<a class="btn btn-secondary picker-new" href="#/food?date=${date}">${ICONS.plus} أكلة جديدة (تُحفظ)</a>`}
 
       <section class="card add-tray" data-tray hidden>
         <ul class="ing-rows" data-picked></ul>
@@ -1678,13 +1844,13 @@ function viewAdd(date) {
       const fillTotal = () => {
         const n = addSel.picked.size;
         $('[data-total]', root).innerHTML = macroRow(sumEntries(snaps()));
-        $('[data-add]', root).textContent = n > 1 ? `إضافة الوجبة (${n} أكلات) إلى ${dayLabel}` : `إضافة إلى ${dayLabel}`;
+        $('[data-add]', root).textContent = forTpl ? `إضافة ${n > 1 ? `${n} أكلات ` : ''}إلى القالب` : n > 1 ? `إضافة الوجبة (${n} أكلات) إلى ${dayLabel}` : `إضافة إلى ${dayLabel}`;
       };
 
       const fillTray = () => {
         const n = addSel.picked.size;
         tray.hidden = !n;
-        $('[data-name-field]', root).hidden = n < 2;
+        $('[data-name-field]', root).hidden = forTpl || n < 2;
         pickedEl.innerHTML = [...addSel.picked].map(([id, amount]) => {
           const f = findFood(id);
           return `
@@ -1735,6 +1901,12 @@ function viewAdd(date) {
       $('[data-add]', root).addEventListener('click', () => {
         const list = snaps();
         if (list.some((s) => !s.amount)) { toast('أدخل كمية لكل أكلة'); return; }
+        if (forTpl) {
+          tplDraft.items.push(...list);
+          addSel = { date: null, picked: new Map(), name: null };
+          location.hash = backHref;
+          return;
+        }
         let snap;
         if (list.length === 1) {
           snap = list[0];
@@ -2446,7 +2618,10 @@ function render() {
       case 'food':      view = viewFood(parts[1], query); break;
       case 'foods':     view = viewFoods(); break;
       case 'ing':       view = viewIng(parts[1], parts[2]); break;
-      case 'add':       view = viewAdd(isValidYmd(parts[1]) ? parts[1] : todayStr()); break;
+      case 'add':       view = viewAdd(parts[1] === 'tpl' ? 'tpl' : isValidYmd(parts[1]) ? parts[1] : todayStr()); break;
+      case 'templates': view = viewTemplates(query); break;
+      case 'template':  view = viewTemplate(parts[1], query); break;
+      case 'prep':      view = viewFood(null, new URLSearchParams('prep=1')); break;
       case 'calendar':  view = viewCalendar(); break;
       case 'weight':    view = viewWeight(); break;
       case 'settings':  view = viewSettings(); break;

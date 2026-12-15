@@ -299,9 +299,10 @@ const DB = (() => {
   }
 
   /* قوالب الوجبات: {id, name, items: [نسخ أكلات بنفس شكل السجل بدون id]} */
-  async function saveTemplate(t) {
+  async function saveTemplate(t, isNew = true) {
     if (!remote) return saveLocal();
-    check(await sb.from('meal_templates').insert({ id: t.id, name: t.name, items: t.items, user_id: user.id }));
+    if (isNew) check(await sb.from('meal_templates').insert({ id: t.id, name: t.name, items: t.items, user_id: user.id }));
+    else await updateOne(sb.from('meal_templates').update({ name: t.name, items: t.items }).eq('id', t.id));
   }
 
   async function deleteTemplate(id) {

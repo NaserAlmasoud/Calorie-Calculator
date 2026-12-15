@@ -991,3 +991,23 @@ a.add-card { text-decoration: none; margin-block-end: var(--space-4); }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation-duration: 0s !important; }
 }
+
+/* ---------- القوالب وتجهيز الوجبات ---------- */
+.tile-tpl  { --tile-bg: var(--tint-fat);     --tile-ink: var(--c-fat-ink); }
+.tile-prep { --tile-bg: var(--tint-protein); --tile-ink: var(--c-protein-ink); }
+
+.tpl-actions { display: grid; gap: var(--space-3); margin-block: var(--space-3) var(--space-4); }
+.tpl-day { margin-block-end: var(--space-3); }
+.tpl-card { display: grid; gap: var(--space-3); }
+.tpl-head { display: flex; align-items: center; gap: var(--space-2); }
+.tpl-head h3 { flex: 1; margin: 0; font-size: 20px; line-height: 28px; }
+.tpl-items { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+.tpl-items li { display: flex; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
+.tpl-card [data-apply] { justify-self: start; }
+
+.prep-portion {
+  padding: var(--space-3);
+  border-radius: 14px;
+  background: var(--tint-protein);
+}
+.prep-portion .section-title { margin-block-start: 0; }
