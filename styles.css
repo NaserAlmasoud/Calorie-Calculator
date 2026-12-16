@@ -1020,3 +1020,23 @@ a.add-card { text-decoration: none; margin-block-end: var(--space-4); }
   .entry-head h3 { flex-basis: 100%; }
   .entry-head .entry-amount { margin-inline-end: auto; }
 }
+
+/* ---------- الأكلات المخطط لها (رمادي — ما تنحسب لين تتأكد) ---------- */
+:root { --plan: #a8a3b8; --plan-ink: #6b667c; }
+:root[data-theme="dark"] { --plan: #6f6a82; --plan-ink: #b3adc9; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --plan: #6f6a82; --plan-ink: #b3adc9; } }
+
+.bar-plan {
+  position: absolute;
+  inset-block: 0;
+  background: repeating-linear-gradient(135deg, var(--plan) 0 5px, color-mix(in srgb, var(--plan) 70%, transparent) 5px 9px);
+  border-start-end-radius: var(--radius-full);
+  border-end-end-radius: var(--radius-full);
+}
+.plan-num { color: var(--plan-ink); font-size: 12px; }
+.summary .summary-planned { color: var(--plan-ink); }
+.plan-dot { display: inline-block; inline-size: 10px; block-size: 10px; border-radius: 50%; background: var(--plan); vertical-align: middle; }
+.tag-plan { background: var(--bg-sunken); color: var(--plan-ink); }
+.entry.is-planned .macro-row dt,
+.entry.is-planned .macro-row dd,
+.entry.is-planned .inline-macros { color: var(--plan-ink); }

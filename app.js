@@ -401,7 +401,7 @@ function recomputeFoods() {
  * يسجّل أكلة في يوم — نسخة مستقلة لا تتأثر بتعديل الأكلة لاحقاً.
  * food.id = null لأكلة مؤقتة (لليوم فقط).
  */
-function addFoodToDay(date, food) {
+function addFoodToDay(date, food, { planned = false } = {}) {
   if (!state.log[date]) state.log[date] = [];
   const entry = {
     id: uid(),
@@ -414,6 +414,7 @@ function addFoodToDay(date, food) {
     items: food.items.map((i) => ({ ...clone(i), base: { amount: i.amount, macros: { ...i.macros } } })),
     macros: { ...food.macros },
   };
+  if (planned) entry.planned = true;
   state.log[date].push(entry);
   persist(DB.saveEntry(date, entry, true));
   return entry;
@@ -537,13 +538,15 @@ function topBar(title, { back = '#/' } = {}) {
     </header>`;
 }
 
-function progressBar(value, goal, { big = false, label = '', tone = '' } = {}) {
+function progressBar(value, goal, { big = false, label = '', tone = '', planned = 0 } = {}) {
   const pct = goal > 0 ? Math.min(100, (value / goal) * 100) : 0;
   const over = goal > 0 && value > goal;
+  const planPct = goal > 0 && planned > 0 ? Math.min(100 - pct, (planned / goal) * 100) : 0;
   return `
     <div class="bar ${big ? 'bar-big' : ''} ${over ? 'is-over' : ''} ${tone ? `tone-${tone}` : ''}"
          role="progressbar" aria-label="${esc(label)}"
          aria-valuemin="0" aria-valuemax="${goal}" aria-valuenow="${round(value, 'kcal')}">
+      ${planPct > 0 ? `<span class="bar-plan" style="inset-inline-start:${pct}%;inline-size:${planPct}%"></span>` : ''}
       <span class="bar-fill" style="inline-size:${pct}%"></span>
     </div>`;
 }
@@ -758,7 +761,7 @@ function viewToday(date) {
       <div class="entry-head">
         <h3>
           <input class="entry-name" type="text" maxlength="120" value="${esc(e.name)}" data-entry-name aria-label="اسم الأكلة">
-          ${e.foodId ? '' : '<span class="tag tag-pill tag-temp">لليوم فقط</span>'}
+          ${e.planned ? '<span class="tag tag-pill tag-plan">مخطط لها</span>' : e.foodId ? '' : '<span class="tag tag-pill tag-temp">لليوم فقط</span>'}
         </h3>
         <label class="entry-item-amount entry-amount">
           <span class="sr-only">كمية ${esc(e.name)}${e.items.length ? ' (تُضرب فيها كل المكونات)' : ''}</span>
@@ -802,18 +805,18 @@ function viewToday(date) {
 
       <section class="card summary" aria-label="ملخص السعرات">
         <p class="summary-figure tone-kcal"><strong>${fmt(t.kcal, 'kcal')}</strong> / ${g.kcal} <small>سعرة</small></p>
-        ${progressBar(t.kcal, g.kcal, { big: true, label: 'السعرات', tone: 'kcal' })}
+        ${progressBar(t.kcal, g.kcal, { big: true, label: 'السعرات', tone: 'kcal', planned: p.kcal })}
         <p class="summary-note ${remaining < 0 ? 'is-over-text' : ''}">
           ${remaining >= 0 ? `متبقٍ ${fmt(remaining, 'kcal')} سعرة` : `تجاوزت الهدف بـ ${fmt(-remaining, 'kcal')} سعرة`}
         </p>
-        ${p.count ? `<p class="summary-planned">+ ${fmt(p.kcal, 'kcal')} سعرة مخطط لها لم تؤكدها بعد</p>` : ''}
+        ${p.count ? `<p class="summary-planned"><span class="plan-dot" aria-hidden="true"></span> مخطط لها <span dir="ltr">+${fmt(p.kcal, 'kcal')}</span> سعرة، تنحسب لما تأكدها${t.kcal + p.kcal > g.kcal ? ` — بتصير ${fmt(t.kcal + p.kcal, 'kcal')} وتتجاوز الهدف` : ''}</p>` : ''}
       </section>
 
       <section class="macro-bars" aria-label="الماكروز">
         ${MACROS.filter(({ k }) => k !== 'kcal').map(({ k, l }) => `
           <div class="macro-bar tone-${k}">
-            <div class="macro-bar-head"><span>${l}</span><span class="num ${t[k] > g[k] ? 'is-over-text' : ''}">${fmt(t[k], k)} / ${g[k]}</span></div>
-            ${progressBar(t[k], g[k], { label: l, tone: k })}
+            <div class="macro-bar-head"><span>${l}</span><span class="num ${t[k] > g[k] ? 'is-over-text' : ''}">${fmt(t[k], k)} / ${g[k]}</span>${p[k] ? `<span class="num plan-num">مخطط <span dir="ltr">+${fmt(p[k], k)}</span></span>` : ''}</div>
+            ${progressBar(t[k], g[k], { label: l, tone: k, planned: p[k] })}
           </div>`).join('')}
       </section>
 
@@ -835,6 +838,7 @@ function viewToday(date) {
         </a>
         <div class="temp-actions">
           <a class="btn btn-secondary" href="#/food?date=${date}&temp=quick">${ICONS.plus} أكلة لليوم فقط</a>
+          <a class="btn btn-secondary" href="#/food?date=${date}&temp=quick&planned=1">${ICONS.plus} أكلة مخطط لها</a>
           ${prevEaten.length ? `
             <button class="btn btn-secondary" type="button" data-copy-prev>
               ${ICONS.copy} كرر ${isToday ? 'أمس' : 'اليوم السابق'} (${prevEaten.length})
@@ -1012,6 +1016,7 @@ function viewFood(id, query) {
     const date = isValidYmd(query.get('date')) ? query.get('date') : null;
     const temp = date && TEMP_MODES[query.get('temp')] ? query.get('temp') : null;
     draft = newFoodDraft(food, { date, temp, prep: !food && !temp && query.get('prep') === '1' });
+    draft.planned = Boolean(temp && query.get('planned') === '1');
     history.replaceState(null, '', draftHref(draft));
   }
   const editing = draft.editId ? findFood(draft.editId) : null;
@@ -1019,7 +1024,7 @@ function viewFood(id, query) {
   const temp = draft.temp ? TEMP_MODES[draft.temp] : null;
   const prep = draft.prep;
   const backHref = parent ? draftHref(parent) : draft.date ? `#/today/${draft.date}` : prep ? '#/' : '#/foods';
-  const title = temp ? temp.title : prep ? 'تجهيز وجبات' : editing ? 'تعديل أكلة' : parent ? 'أكلة جديدة' : 'إضافة أكلة';
+  const title = temp && draft.planned ? 'أكلة مخطط لها' : temp ? temp.title : prep ? 'تجهيز وجبات' : editing ? 'تعديل أكلة' : parent ? 'أكلة جديدة' : 'إضافة أكلة';
   const dayLabel = draft.date && draft.date !== todayStr() ? esc(dateLabel(draft.date)) : 'اليوم';
   const showPublic = state.isAdmin && DB.remote && !temp;
 
@@ -1031,7 +1036,12 @@ function viewFood(id, query) {
 
   let actions;
   if (temp) {
-    actions = `<button class="btn btn-primary" type="submit" value="temp">إضافة إلى ${dayLabel}</button>`;
+    actions = `
+      <label class="check">
+        <input type="checkbox" name="planned" ${draft.planned ? 'checked' : ''}>
+        <span>مخطط لها — ما أكلتها بعد (تنحسب لما تأكدها)</span>
+      </label>
+      <button class="btn btn-primary" type="submit" value="temp">إضافة إلى ${dayLabel}</button>`;
   } else if (parent) {
     actions = '<button class="btn btn-primary" type="submit" value="save">حفظ وإضافتها كمكون</button>';
   } else if (prep) {
@@ -1048,7 +1058,8 @@ function viewFood(id, query) {
     title,
     html: `
       ${topBar(title, { back: backHref })}
-      ${temp ? `<p class="notice">لن تُحفظ في أكلاتك — تُسجَّل في ${dayLabel} فقط. تقدر تحفظها لاحقاً من صفحة اليوم.</p>` : ''}
+      ${temp && draft.planned ? '<p class="notice">أكلة مخطط لها: حط اسمها وقيمها التقريبية. تظهر بالرمادي وما تنحسب إلا لما تضغط «أكلتها».</p>' : ''}
+      ${temp && !draft.planned ? `<p class="notice">لن تُحفظ في أكلاتك — تُسجَّل في ${dayLabel} فقط. تقدر تحفظها لاحقاً من صفحة اليوم.</p>` : ''}
       ${prep ? '<p class="notice">أدخل مكونات الطبخة بكمياتها الكاملة وعدد الحصص. نقسّم القيم على الحصص ونضيف الوجبة لقائمة أكلاتك كـ«1 حصة».</p>' : ''}
       ${parent ? `<p class="form-note">ستُضاف هذه الأكلة كمكون في «${esc(parent.name || 'الأكلة السابقة')}» بعد حفظها.</p>` : ''}
 
@@ -1296,9 +1307,10 @@ function viewFood(id, query) {
         // أكلة لليوم فقط: تُسجَّل ولا تُحفظ
         if (action === 'temp') {
           const target = draft.date || todayStr();
+          const planned = Boolean(form.elements.planned?.checked);
           drafts.delete(draft.key);
-          addFoodToDay(target, { id: null, name, qty, unit, items, macros });
-          toast(`أُضيفت ${name} إلى ${target === todayStr() ? 'اليوم' : dateLabel(target)}`);
+          addFoodToDay(target, { id: null, name, qty, unit, items, macros }, { planned });
+          toast(`أُضيفت ${name} إلى ${target === todayStr() ? 'اليوم' : dateLabel(target)}${planned ? ' — مخطط لها' : ''}`);
           location.hash = target === todayStr() ? '#/today' : `#/today/${target}`;
           return;
         }
@@ -1957,6 +1969,11 @@ function viewAdd(date) {
           <input type="text" maxlength="120" data-meal-name placeholder="${esc(defaultName)}">
         </label>
         <div data-total></div>
+        ${forTpl || forEnt ? '' : `
+          <label class="check">
+            <input type="checkbox" data-planned>
+            <span>مخطط لها — ما أكلتها بعد</span>
+          </label>`}
         <button class="btn btn-primary" type="button" data-add></button>
       </section>`,
 
@@ -2088,9 +2105,10 @@ function viewAdd(date) {
           const name = nameInp.value.trim() || defaultName;
           snap = { v: 2, foodId: null, name, unit: 'حصة', amount: 1, base: { amount: 1, macros: sumItems(items) }, items, macros: sumItems(items) };
         }
-        addSnapshotToDay(date, snap);
+        const planned = Boolean($('[data-planned]', root)?.checked);
+        addSnapshotToDay(date, snap, { planned });
         addSel = { date: null, picked: new Map(), name: null };
-        toast(`أُضيفت ${snap.name}`);
+        toast(`أُضيفت ${snap.name}${planned ? ' — مخطط لها' : ''}`);
         location.hash = backHref;
       });
     },

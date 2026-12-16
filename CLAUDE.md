@@ -55,7 +55,8 @@ Auth uses the PKCE flow, so redirects come back as `?code=` and don't clash with
 - `foodId: null` marks a **today-only** food:
   - "أكلة لليوم فقط" (quick) or a merged meal from `#/add`.
   - It isn't saved to the user's foods unless "حفظ في أكلاتي" is clicked.
-- `planned: true` marks a meal added from a template or "كرر أمس" that the user hasn't confirmed eating.
+- `planned: true` marks a placeholder meal the user hasn't confirmed eating: from a template, "كرر أمس", the "أكلة مخطط لها" button on Today (quick form with `&planned=1`, checkbox `planned`), or the "مخطط لها" checkbox on `#/add`.
+  - Shown in grey (`--plan`, `--plan-ink`): a striped grey segment after the eaten part of each progress bar, "مخطط +N" under each macro, and greyed macros on the card.
   - Planned meals don't count in `dayTotals`, so they don't affect goals, the calendar or the streak.
   - "أكلتها" removes the flag.
 - Deleting a logged meal waits 5 s (`UNDO_MS`) before the DB delete, so "تراجع" can restore it.
