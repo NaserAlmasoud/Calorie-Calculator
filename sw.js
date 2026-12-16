@@ -8,14 +8,14 @@
    غيّر CACHE عند تغيير قائمة SHELL.
    ========================================================= */
 
-const CACHE = 'calories-v6';
+const CACHE = 'calories-v7';
 const SHELL = [
   './',
   'index.html',
-  'styles.css?v=6',
-  'config.js?v=6',
-  'db.js?v=6',
-  'app.js?v=6',
+  'styles.css?v=7',
+  'config.js?v=7',
+  'db.js?v=7',
+  'app.js?v=7',
   'manifest.webmanifest',
   'icons/icon-192.png',
 ];

@@ -1011,3 +1011,12 @@ a.add-card { text-decoration: none; margin-block-end: var(--space-4); }
   background: var(--tint-protein);
 }
 .prep-portion .section-title { margin-block-start: 0; }
+
+/* ---------- تعديل أكلة مسجّلة ---------- */
+.form[hidden] { display: none; }
+/* على الجوال: الاسم في سطر، والكمية وأزرار التعديل والحذف تحته */
+@media (max-width: 480px) {
+  .entry-head { flex-wrap: wrap; row-gap: var(--space-2); }
+  .entry-head h3 { flex-basis: 100%; }
+  .entry-head .entry-amount { margin-inline-end: auto; }
+}
